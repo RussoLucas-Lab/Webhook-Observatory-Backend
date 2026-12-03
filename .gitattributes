@@ -1,0 +1,10 @@
+# Normalize line endings: LF in the repo and in the working copy.
+# Docker/Linux containers break on CRLF in shell scripts, SQL init files and Dockerfiles.
+* text=auto eol=lf
+
+# Binary files: never touch
+*.png binary
+*.jpg binary
+*.gif binary
+*.ico binary
+*.pdf binary
