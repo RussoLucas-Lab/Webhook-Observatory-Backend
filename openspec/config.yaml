@@ -1,0 +1,47 @@
+schema: spec-driven
+
+context: |
+  Project: Webhook Observatory (backend repository only; the frontend is a separate repo).
+  Receives webhooks on unique ingest URLs, stores them for inspection, forwards them to HTTP
+  destinations with retries, dead-letter state and manual replay. Personal backend-engineering lab:
+  keep it small, coherent, secure and demoable.
+
+  Stack: Python 3.13, FastAPI, Pydantic v2, SQLAlchemy 2.x async (asyncpg), Alembic, PostgreSQL 17,
+  HTTPX, cryptography (Fernet), uv, Ruff, pytest + pytest-asyncio + respx. Everything runs in
+  Docker Compose (api, worker, db, httpbin). Developer uses Windows/PowerShell: no Makefile.
+
+  Key decisions (see docs/decisions):
+  - PostgreSQL is the only stateful dependency AND the job queue: the deliveries table is claimed with
+    SELECT ... FOR UPDATE SKIP LOCKED plus a lease. No Redis, no outbox, no Celery (ADR-0001).
+  - At-least-once delivery; Idempotency-Key = delivery id (ADR-0002).
+  - Single admin API key (Bearer) on /api/v1; no workspaces or users (ADR-0003).
+  - Raw body stored as bytea, byte-exact (ADR-0004). Secrets encrypted with Fernet (ADR-0005).
+  - Outbound URLs validated against SSRF on save and before every attempt; no redirects (ADR-0006).
+  - Never hold a DB transaction open during an outbound HTTP call.
+
+  Conventions: all code, specs and docs in English. Feature modules app/<feature>/{router,schemas,
+  service,models}.py. RFC 9457 problem+json errors. Cursor pagination (limit default 50, max 200).
+  UUID ids, TIMESTAMPTZ UTC. Secrets are write-only and never logged.
+
+  Reference docs: docs/README.md (index), docs/domain.md (rules, delivery state machine),
+  docs/architecture.md, docs/data-model.md, docs/api.md, docs/reliability.md, docs/security.md,
+  docs/roadmap.md (change names and scope).
+
+rules:
+  proposal:
+    - Use the change name and scope from docs/roadmap.md; if it deviates, say why.
+    - Keep the change small and demoable; list explicit non-goals.
+    - State which docs or ADRs need updating, if any.
+  specs:
+    - Use capability folders such as admin-auth, projects, ingest-endpoints, event-capture,
+      destinations, deliveries, replay, signature-verification, event-deduplication.
+    - Requirements use SHALL/MUST; every requirement has at least one GIVEN/WHEN/THEN scenario.
+    - Include error scenarios (status code and problem+json) and security scenarios (secrets not exposed).
+    - Describe observable behavior only, not implementation details.
+  design:
+    - Respect the decisions in docs/decisions; propose a new ADR if one must change.
+    - Show table/migration changes and any SQL for locking or claiming explicitly.
+    - Explain transaction boundaries and failure behavior.
+  tasks:
+    - Small, ordered tasks; each ends in a verifiable state.
+    - Include tasks for migration, tests per scenario, Ruff, and updating docs/roadmap.md status.

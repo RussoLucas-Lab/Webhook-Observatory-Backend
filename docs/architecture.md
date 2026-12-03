@@ -1,0 +1,119 @@
+# Architecture
+
+## Overview
+
+```mermaid
+flowchart LR
+    EXT[External sender] -->|POST /ingest/token| API[api<br/>FastAPI]
+    OP[Operator / frontend] -->|/api/v1 + API key| API
+    API -->|events + deliveries<br/>one transaction| PG[(PostgreSQL)]
+    W[worker] -->|claim: FOR UPDATE SKIP LOCKED| PG
+    W -->|POST payload| DEST[Destinations]
+    W -->|attempts + state| PG
+```
+
+Two processes, one database, one codebase:
+
+| Component | Entrypoint | Responsibility |
+|---|---|---|
+| `api` | `uvicorn app.main:app` | Admin API, ingest endpoint, queries, replay. Never calls destinations. |
+| `worker` | `python -m app.worker` | Polls PostgreSQL for due deliveries, sends HTTP requests, records attempts, schedules retries. |
+| `db` | PostgreSQL 17 | Source of truth for everything **and** the job queue. |
+| `httpbin` | go-httpbin (dev only) | Controllable destination for demos and integration tests. |
+
+Both `api` and `worker` are built from the same Docker image. Workers scale horizontally
+(`docker compose up --scale worker=3`) because claiming uses `SKIP LOCKED`.
+
+## Why no Redis / Outbox (for now)
+
+The original design used a Transactional Outbox to publish jobs to Redis Streams. Its purpose is to
+avoid losing jobs between a database commit and a publish to another system. If the **deliveries
+table itself is the queue**, the job is created in the same transaction as the event, so there is
+nothing to lose and nothing to reconcile. See ADR-0001.
+
+Trade-off: polling adds up to `WORKER_POLL_INTERVAL_SECONDS` of latency and some DB load.
+That is fine at this scale. Redis Streams can be added later as a *notification* channel without
+changing the source of truth.
+
+## Ingest flow
+
+```mermaid
+sequenceDiagram
+    participant S as Sender
+    participant A as api
+    participant DB as PostgreSQL
+    S->>A: POST /ingest/{token}
+    A->>DB: find endpoint by sha256(token), status=active
+    A->>A: read body with size limit (413)
+    A->>A: verify HMAC on raw bytes (401) if configured
+    A->>A: filter headers/query, extract external event id
+    A->>DB: BEGIN; INSERT event; INSERT delivery per active linked destination; COMMIT
+    alt duplicate external event id
+        A-->>S: 200 {event_id, status: duplicate}
+    else stored
+        A-->>S: 202 {event_id, status: accepted}
+    end
+```
+
+The ingest path does only fast, local work. It never waits for destinations.
+
+## Delivery flow (worker loop)
+
+```mermaid
+sequenceDiagram
+    participant W as worker
+    participant DB as PostgreSQL
+    participant D as Destination
+    loop every poll interval
+        W->>DB: TX1: claim due deliveries (SKIP LOCKED), set processing + lease,<br/>attempt_count += 1, insert attempt(started)
+        W->>W: validate URL safety (resolve DNS, reject private IPs)
+        W->>D: POST raw body + idempotency headers (timeout, no redirects)
+        D-->>W: response / error
+        W->>DB: TX2: finish attempt; set succeeded / retry_scheduled / dead_letter<br/>WHERE id = ? AND status = 'processing' AND attempt_count = ?
+    end
+```
+
+Key points (details in [reliability.md](reliability.md)):
+
+- The HTTP call happens **between** two short transactions — never inside one.
+- TX2 is guarded by `attempt_count`: if the lease expired and another worker re-claimed the delivery,
+  the stale worker's update matches 0 rows and is discarded.
+- Deliveries of disabled destinations are not claimed (rule 6 in [domain.md](domain.md)).
+- Concurrency inside one worker: `asyncio` tasks bounded by `WORKER_CONCURRENCY`.
+- Graceful shutdown: on SIGTERM stop claiming, let in-flight attempts finish (bounded by timeout).
+
+## Code layout
+
+```text
+app/
+├── main.py              # FastAPI app factory, routers, exception handlers
+├── config.py            # Settings (pydantic-settings)
+├── db.py                # async engine, session dependency, Base
+├── errors.py            # problem+json helpers
+├── security.py          # admin auth, token hashing, HMAC, Fernet encryption
+├── projects/            # router.py, schemas.py, service.py, models.py
+├── endpoints/
+├── destinations/
+├── events/              # includes ingest router
+├── deliveries/          # deliveries, attempts, replay
+└── worker/
+    ├── __main__.py      # loop, signals
+    ├── claim.py         # SQL for claiming / finishing
+    ├── sender.py        # HTTPX client, request building
+    ├── retry.py         # classification + backoff (pure functions)
+    └── url_safety.py    # SSRF checks (shared with destinations)
+migrations/              # Alembic
+tests/{unit,integration}/
+docs/  openspec/
+compose.yaml  Dockerfile  pyproject.toml  uv.lock  .env.example
+```
+
+Keep modules flat. Don't create layers (repositories, interfaces) until there is duplication to remove.
+
+## Frontend
+
+A separate repository consumes this API. Implications for the backend:
+
+- The OpenAPI schema is the contract; keep response models explicit and stable.
+- CORS origins come from `CORS_ORIGINS` (empty by default).
+- The admin API key is the only credential; the frontend will be a local/operator tool.

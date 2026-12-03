@@ -1,0 +1,96 @@
+# Security and privacy
+
+The service accepts arbitrary data from the internet and makes HTTP requests to user-configured
+URLs. Both directions need care.
+
+## Admin authentication
+
+- Single operator, single secret: `ADMIN_API_KEY` env var (≥ 32 random chars). See ADR-0003.
+- Header `Authorization: Bearer <key>`, compared with `hmac.compare_digest`.
+- Applied as a router-level dependency on `/api/v1`, so a new route can't forget it.
+- Rotation = change the env var and restart.
+
+## Ingest tokens
+
+- Generated with `secrets.token_urlsafe(32)` (~256 bits). Not sequential, not derived from ids.
+- Stored as `sha256(token).hexdigest()` plus an 8-char `token_prefix` for display.
+  A fast hash is fine here because the token has high entropy (unlike passwords, it can't be brute-forced
+  from a dictionary), and it allows a direct indexed lookup.
+- Returned once in the create response (`token`, `ingest_url`); never again.
+- Unknown, disabled and revoked tokens get an identical `404` (same body, no timing-dependent branches
+  beyond the hash lookup).
+
+## HMAC signature verification (optional per endpoint)
+
+- Scheme `hmac-sha256`: `hex(HMAC_SHA256(secret, raw_body))`, read from `signature_header`
+  (default `X-Signature`). A `sha256=` prefix is accepted and stripped.
+- Computed over the **raw body bytes** before any parsing.
+- Compared with `hmac.compare_digest`. Invalid or missing → `401`, no event stored.
+- The secret must be readable to verify, so it's stored **encrypted** (Fernet), not hashed.
+- Timestamp tolerance windows and provider-specific schemes (Stripe, GitHub…) are possible future changes.
+
+## Stored secrets
+
+- HMAC secrets and destination auth header values are encrypted with Fernet using
+  `SECRETS_ENCRYPTION_KEY` (generate with `Fernet.generate_key()`). See ADR-0005.
+- Secrets are write-only in the API: responses expose `has_signature_secret` / `has_auth_header`.
+- Losing the key makes stored secrets unreadable → re-enter them. Key rotation is out of scope for V1.
+
+## Inbound payload handling
+
+- Size limit per endpoint (`max_body_bytes`, default `MAX_INGEST_BODY_BYTES=1048576`).
+  Reject early on `Content-Length`, and also count bytes while streaming the body (the header can lie).
+- Never assume JSON. Store raw bytes.
+- Header and query filtering — **denylist + redaction**, so the operator still sees that a header existed:
+  - always redacted: `authorization`, `proxy-authorization`, `cookie`, `set-cookie`, `x-api-key`;
+  - redacted if the name contains `token`, `secret`, `password`, `passwd`, `api-key`, `apikey`, `session`;
+  - the endpoint's own `signature_header` is stored truncated (first 8 chars + `…`);
+  - value replaced by `"[REDACTED]"`.
+- Hop-by-hop headers (`connection`, `transfer-encoding`, …) are dropped.
+
+## Outbound requests: SSRF prevention
+
+A destination URL is user input that makes our server send requests. Without checks, it could reach
+`localhost`, the Docker network, or a cloud metadata service. See ADR-0006.
+
+Validation (`app/worker/url_safety.py`), run **on create/update and again before every attempt**:
+
+1. Scheme must be `http` or `https`.
+2. No userinfo (`user:pass@host`), no fragment, host required.
+3. Port must be 80, 443 or in `ALLOWED_DESTINATION_PORTS` (default `80,443,8080,8443`).
+4. Resolve the host (`getaddrinfo`); **every** resolved IP must be public:
+   reject if `ipaddress.ip_address(ip).is_global` is false (covers loopback, private, link-local
+   incl. `169.254.169.254`, multicast, reserved, unspecified), and IPv4-mapped IPv6 is unwrapped first.
+5. Bare IP literals are checked the same way.
+
+Request behavior:
+
+- `follow_redirects=False` (a `3xx` is a permanent failure).
+- Timeout per destination (1–30 s); connect timeout ≤ 5 s.
+- Response body read up to 2 KB for `response_excerpt`, then the stream is closed.
+- No proxy env vars inherited (`trust_env=False`).
+
+Known gap (documented, acceptable for V1): DNS rebinding between our check and HTTPX's own resolution.
+Mitigations for later: pin the connection to the validated IP with a custom transport, and network-level
+egress rules in any real deployment.
+
+Local development: `ALLOW_PRIVATE_DESTINATIONS=true` (only in `.env` for local) skips step 4 so the
+`httpbin` container can be used as a destination. It must default to `false`.
+
+## Logging
+
+Never log: tokens, admin key, secrets, signature values, auth headers, full bodies.
+Log ids (`event_id`, `delivery_id`, `endpoint_id`) and normalized error codes instead.
+
+## Data retention
+
+- `DEFAULT_RETENTION_DAYS=7`. A periodic job (later change) deletes events older than that,
+  cascading to deliveries and attempts, skipping events with non-terminal deliveries.
+- Use only fictitious data in demos.
+
+## Checklist for every change
+
+- [ ] New admin routes are under the authenticated router.
+- [ ] No secret appears in responses, logs, exceptions or test snapshots.
+- [ ] New outbound calls go through `url_safety` and the shared HTTP client settings.
+- [ ] Inputs have size/length limits.

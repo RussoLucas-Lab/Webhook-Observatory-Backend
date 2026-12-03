@@ -1,0 +1,59 @@
+# Testing
+
+## Principles
+
+- Every OpenSpec scenario maps to at least one test (name the test after the scenario).
+- Pure logic (backoff, classification, URL checks, header redaction, HMAC) → fast unit tests.
+- Anything with SQL semantics (locking, unique indexes, cascades) → integration tests against **real
+  PostgreSQL**. No SQLite substitutes: `SKIP LOCKED`, partial indexes and `inet`/`jsonb` behave differently.
+- Outbound HTTP → `respx` to mock HTTPX in unit/integration tests; `httpbin` container for end-to-end checks.
+
+## Layout
+
+```text
+tests/
+├── conftest.py          # settings override, DB setup, async client, auth headers
+├── unit/                # no DB, no network
+└── integration/         # real Postgres (test database), API via httpx.AsyncClient + ASGITransport
+```
+
+## Database for tests
+
+- Separate database `webhook_observatory_test` on the same `db` container (created by an init script).
+- Session-scoped fixture runs `alembic upgrade head` once (this also tests the migrations).
+- Each test runs inside a transaction that is rolled back, or truncates tables after — pick one in
+  `bootstrap-project` and record it in Engram (`conventions/testing`).
+- Worker tests call the claim/finish functions directly; concurrency tests open two sessions and
+  assert each delivery is claimed once.
+
+## What to cover (by area)
+
+| Area | Examples |
+|---|---|
+| Unit | backoff with fixed random seed; classification table; `Retry-After` parsing (seconds and HTTP-date); URL safety (loopback, `10.x`, `169.254.169.254`, IPv6 `::1`, IPv4-mapped, userinfo, bad scheme, bad port); header redaction; HMAC valid/invalid/prefix; token hashing |
+| API | auth required on every admin route; `201`/`404`/`409`/`422` paths; problem+json shape; pagination cursor stability; secrets never in responses |
+| Ingest | `202` + stored raw bytes; `413` (with and without `Content-Length`); unknown/disabled/revoked → identical `404`; bad signature → `401` and nothing stored; duplicate external id → `200` duplicate; deliveries created only for active linked destinations |
+| Worker | success path; retry scheduling; dead letter after max attempts; non-retryable status; lease expiry → abandoned + reclaim; stale finish updates 0 rows; disabled destination not claimed; cancel rules; replay creates new delivery |
+
+## Commands
+
+```powershell
+docker compose run --rm api pytest                 # all
+docker compose run --rm api pytest tests/unit -q   # fast loop
+docker compose run --rm api pytest -k replay       # by name
+```
+
+CI (GitHub Actions): Postgres service container + `uv sync --frozen` + `ruff check` + `ruff format --check` + `pytest`.
+
+## Definition of Done
+
+A change is done when:
+
+- [ ] all its spec scenarios are covered by passing tests;
+- [ ] Ruff lint + format pass;
+- [ ] schema changes have a reviewed Alembic migration;
+- [ ] endpoints have explicit request/response models (visible in `/docs`);
+- [ ] errors use problem+json; inputs have limits;
+- [ ] no secrets or payloads in logs/responses;
+- [ ] docs/ADRs updated if a design decision changed;
+- [ ] OpenSpec change archived (`/opsx:archive`) and an Engram session summary saved.
