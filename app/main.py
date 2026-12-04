@@ -8,6 +8,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
+from app.api import api_router
 from app.config import Settings, get_settings
 from app.db import create_engine
 from app.errors import register_exception_handlers
@@ -34,6 +35,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.settings = settings
     register_exception_handlers(app)
     app.include_router(health_router)
+    app.include_router(api_router)
 
     if settings.cors_origins:
         app.add_middleware(

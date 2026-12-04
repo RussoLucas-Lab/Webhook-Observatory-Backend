@@ -7,6 +7,7 @@ from pydantic import Field, SecretStr, ValidationError, field_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 _DATABASE_SCHEME = "postgresql+asyncpg://"
+_ADMIN_API_KEY_MIN_LENGTH = 32
 
 
 class ConfigError(RuntimeError):
@@ -26,6 +27,7 @@ class Settings(BaseSettings):
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
     database_url: SecretStr
     test_database_url: SecretStr | None = None
+    admin_api_key: SecretStr
     # NoDecode: take the raw string instead of parsing it as JSON.
     cors_origins: Annotated[list[str], NoDecode] = []
     health_db_timeout_seconds: float = Field(default=2.0, gt=0)
@@ -36,6 +38,13 @@ class Settings(BaseSettings):
     def _require_asyncpg(cls, value: SecretStr) -> SecretStr:
         if not value.get_secret_value().startswith(_DATABASE_SCHEME):
             raise ValueError(f"must start with {_DATABASE_SCHEME}")
+        return value
+
+    @field_validator("admin_api_key")
+    @classmethod
+    def _require_long_key(cls, value: SecretStr) -> SecretStr:
+        if len(value.get_secret_value()) < _ADMIN_API_KEY_MIN_LENGTH:
+            raise ValueError(f"must be at least {_ADMIN_API_KEY_MIN_LENGTH} characters long")
         return value
 
     @field_validator("cors_origins", mode="before")
