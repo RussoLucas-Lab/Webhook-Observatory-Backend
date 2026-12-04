@@ -9,9 +9,9 @@
 
 ## 2. Settings (`app-configuration`)
 
-- [ ] 2.1 Create `app/__init__.py` and `app/config.py` with `Settings` (fields, `SecretStr` DB URLs, asyncpg scheme validator, comma-separated `cors_origins`, `extra="ignore"`, `hide_input_in_errors=True`) and cached `get_settings()`.
-- [ ] 2.2 Unit tests in `tests/unit/test_config.py`, one per scenario: env overrides `.env`, unknown vars ignored, missing `DATABASE_URL`, wrong driver, invalid `APP_ENV`, defaults applied, repr hides password, startup error hides password.
-- [ ] 2.3 Write `.env.example` (full list from `docs/dev-environment.md`, fake values, `db` host) and a unit test that loads settings from it (scenario "Example file loads").
+- [x] 2.1 Create `app/__init__.py` and `app/config.py` with `Settings` (fields, `SecretStr` DB URLs, asyncpg scheme validator, comma-separated `cors_origins`, `extra="ignore"`, `hide_input_in_errors=True`) and cached `get_settings()`.
+- [x] 2.2 Unit tests in `tests/unit/test_config.py`, one per scenario: env overrides `.env`, unknown vars ignored, missing `DATABASE_URL`, wrong driver, invalid `APP_ENV`, defaults applied, repr hides password, startup error hides password.
+- [x] 2.3 Write `.env.example` (full list from `docs/dev-environment.md`, fake values, `db` host) and a unit test that loads settings from it (scenario "Example file loads").
 
 ## 3. Errors (`error-responses`)
 

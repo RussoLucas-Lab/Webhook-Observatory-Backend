@@ -61,6 +61,8 @@ configuration awkward.
 - `SecretStr` makes `repr()`/`str()` print `**********`; code must call `.get_secret_value()`
   explicitly, which makes every use of a secret visible in review.
 - `get_settings()` is `@lru_cache`d — read the environment once per process.
+- `get_settings()` turns a `ValidationError` into a `ConfigError` that names variables as written in the
+  environment (`DATABASE_URL`, not `database_url`) and never includes values.
 - `ADMIN_API_KEY` / `SECRETS_ENCRYPTION_KEY` are **not** declared yet (see Resolved decision 4).
 
 ### D3. Async engine and session lifecycle (`app/db.py`)
