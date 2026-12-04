@@ -90,9 +90,10 @@ app/
 ├── config.py            # Settings (pydantic-settings)
 ├── db.py                # async engine, session dependency, Base
 ├── errors.py            # problem+json helpers
-├── security.py          # admin auth, token hashing, HMAC, Fernet encryption
+├── auth.py              # admin API key
+├── pagination.py        # keyset cursor pagination
 ├── projects/            # router.py, schemas.py, service.py, models.py
-├── endpoints/
+├── endpoints/           # same files, plus tokens.py (generation, hashing)
 ├── destinations/
 ├── events/              # includes ingest router
 ├── deliveries/          # deliveries, attempts, replay

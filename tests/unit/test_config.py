@@ -69,6 +69,7 @@ def test_defaults_are_applied(monkeypatch: pytest.MonkeyPatch) -> None:
     assert settings.cors_origins == []
     assert settings.worker_poll_interval_seconds == 1.0
     assert settings.health_db_timeout_seconds == 2.0
+    assert settings.public_base_url == "http://localhost:8000"
 
 
 def test_missing_admin_api_key_is_reported(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -111,6 +112,33 @@ def test_cors_origins_are_split_on_commas(monkeypatch: pytest.MonkeyPatch) -> No
     monkeypatch.setenv("CORS_ORIGINS", "http://localhost:5173, http://localhost:3000,")
 
     assert get_settings().cors_origins == ["http://localhost:5173", "http://localhost:3000"]
+
+
+def test_public_base_url_trailing_slash_is_dropped(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DATABASE_URL", VALID_URL)
+    monkeypatch.setenv("PUBLIC_BASE_URL", "https://example.com/observatory/")
+
+    assert get_settings().public_base_url == "https://example.com/observatory"
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "ftp://example.com",
+        "localhost:8000",
+        "https://",
+        "https://user:pw@example.com",
+        "https://example.com/?x=1",
+        "https://example.com/#top",
+        "https://example.com?",
+    ],
+)
+def test_invalid_public_base_url_is_rejected(monkeypatch: pytest.MonkeyPatch, url: str) -> None:
+    monkeypatch.setenv("DATABASE_URL", VALID_URL)
+    monkeypatch.setenv("PUBLIC_BASE_URL", url)
+
+    with pytest.raises(ConfigError, match="PUBLIC_BASE_URL"):
+        get_settings()
 
 
 def test_repr_hides_the_password(monkeypatch: pytest.MonkeyPatch) -> None:

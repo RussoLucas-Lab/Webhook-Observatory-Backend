@@ -23,8 +23,11 @@ shared `.env.example` can list settings consumed by later changes).
 `DATABASE_URL` SHALL be required and MUST use the `postgresql+asyncpg` scheme. `ADMIN_API_KEY` SHALL
 be required and MUST be at least 32 characters long. `APP_ENV` MUST be one of `local`, `test`,
 `production` (default `local`). `LOG_LEVEL` MUST be one of `DEBUG`, `INFO`, `WARNING`, `ERROR`
-(default `INFO`). If a required setting is missing or any setting is invalid, the process MUST
-refuse to start and report which setting is wrong.
+(default `INFO`). `PUBLIC_BASE_URL` (the externally reachable base URL used to build ingest URLs)
+MUST be an absolute `http` or `https` URL with a host and without user info, query string or
+fragment (default `http://localhost:8000`); a path prefix is allowed and a trailing slash is
+ignored. If a required setting is missing or any setting is invalid, the process MUST refuse to
+start and report which setting is wrong.
 
 #### Scenario: Missing database URL
 - **GIVEN** `DATABASE_URL` is not set anywhere
@@ -60,7 +63,17 @@ refuse to start and report which setting is wrong.
 #### Scenario: Defaults applied
 - **GIVEN** only `DATABASE_URL` and `ADMIN_API_KEY` are set
 - **WHEN** settings are loaded
-- **THEN** `APP_ENV` is `local`, `LOG_LEVEL` is `INFO`, `CORS_ORIGINS` is empty, `WORKER_POLL_INTERVAL_SECONDS` is `1` and the health-check timeout is `2` seconds
+- **THEN** `APP_ENV` is `local`, `LOG_LEVEL` is `INFO`, `CORS_ORIGINS` is empty, `WORKER_POLL_INTERVAL_SECONDS` is `1`, the health-check timeout is `2` seconds and `PUBLIC_BASE_URL` is `http://localhost:8000`
+
+#### Scenario: Public base URL with path prefix
+- **GIVEN** `PUBLIC_BASE_URL=https://example.com/observatory/`
+- **WHEN** settings are loaded
+- **THEN** loading succeeds and the effective base URL is `https://example.com/observatory` (no trailing slash)
+
+#### Scenario: Invalid public base URL
+- **GIVEN** `PUBLIC_BASE_URL` is `ftp://example.com`, `localhost:8000` (no scheme), `https://user:pw@example.com` or `https://example.com/?x=1`
+- **WHEN** settings are loaded
+- **THEN** loading fails with an error that names `PUBLIC_BASE_URL`
 
 ### Requirement: Secret settings are never exposed
 The system SHALL treat settings holding credentials (at least `DATABASE_URL` and

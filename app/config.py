@@ -2,6 +2,7 @@
 
 from functools import lru_cache
 from typing import Annotated, Literal
+from urllib.parse import urlsplit
 
 from pydantic import Field, SecretStr, ValidationError, field_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
@@ -30,6 +31,8 @@ class Settings(BaseSettings):
     admin_api_key: SecretStr
     # NoDecode: take the raw string instead of parsing it as JSON.
     cors_origins: Annotated[list[str], NoDecode] = []
+    # Externally reachable base URL, used to build ingest URLs.
+    public_base_url: str = "http://localhost:8000"
     health_db_timeout_seconds: float = Field(default=2.0, gt=0)
     worker_poll_interval_seconds: float = Field(default=1.0, gt=0)
 
@@ -46,6 +49,23 @@ class Settings(BaseSettings):
         if len(value.get_secret_value()) < _ADMIN_API_KEY_MIN_LENGTH:
             raise ValueError(f"must be at least {_ADMIN_API_KEY_MIN_LENGTH} characters long")
         return value
+
+    @field_validator("public_base_url")
+    @classmethod
+    def _normalise_base_url(cls, value: str) -> str:
+        parts = urlsplit(value)
+        # `?` and `#` are checked on the raw value: urlsplit drops them when nothing follows.
+        if (
+            parts.scheme not in ("http", "https")
+            or not parts.hostname
+            or "@" in parts.netloc
+            or "?" in value
+            or "#" in value
+        ):
+            raise ValueError(
+                "must be an http(s) URL with a host and no user info, query or fragment"
+            )
+        return value.rstrip("/")
 
     @field_validator("cors_origins", mode="before")
     @classmethod

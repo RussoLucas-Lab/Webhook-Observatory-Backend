@@ -36,12 +36,14 @@ erDiagram
 | token_hash | char(64) | SHA-256 hex of the token, **unique** |
 | token_prefix | varchar(8) | first chars of the token, to recognize it in lists |
 | status | enum `endpoint_status` | `active` / `disabled` / `revoked` |
-| signature_secret_encrypted | bytea | Fernet; null = no HMAC verification |
-| signature_header | varchar(100) | default `X-Signature` |
-| event_id_header | varchar(100) | nullable; header carrying the provider event id (dedup) |
-| max_body_bytes | integer | default from settings (1 MiB) |
+| signature_secret_encrypted | bytea | Fernet; null = no HMAC verification. Added by `verify-signatures` |
+| signature_header | varchar(100) | default `X-Signature`. Added by `verify-signatures` |
+| event_id_header | varchar(100) | nullable; header carrying the provider event id (dedup). Added by `deduplicate-events` |
+| max_body_bytes | integer | default from settings (1 MiB). Added by `capture-events` |
 | created_at, updated_at | timestamptz | |
 | revoked_at | timestamptz | nullable |
+
+CHECK `(status = 'revoked') = (revoked_at IS NOT NULL)`.
 
 ### `destinations`
 
@@ -123,6 +125,7 @@ Both must belong to the same project (checked in the service).
 | Index | Purpose |
 |---|---|
 | `ingest_endpoints(token_hash)` unique | Ingest lookup |
+| `ingest_endpoints(project_id, created_at DESC, id DESC)` | Listing + cursor pagination |
 | `events(endpoint_id, received_at DESC, id DESC)` | Listing + cursor pagination |
 | `events(endpoint_id, external_event_id)` unique **partial** `WHERE external_event_id IS NOT NULL` | Deduplication |
 | `deliveries(next_attempt_at)` partial `WHERE status IN ('pending','retry_scheduled')` | Claim due work |
