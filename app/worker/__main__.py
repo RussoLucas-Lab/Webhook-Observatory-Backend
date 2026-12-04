@@ -1,4 +1,8 @@
-"""Worker process: `python -m app.worker`. Delivery logic arrives in a later change."""
+"""Worker process: `python -m app.worker`. Claims due deliveries and sends them. See ADR-0008.
+
+Log lines carry ids and codes only: never a URL, header, body, excerpt or exception text from
+HTTPX (all of which can hold secrets).
+"""
 
 import asyncio
 import contextlib
@@ -6,18 +10,108 @@ import logging
 import signal
 import sys
 
+import httpx
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
 from app.config import ConfigError, Settings, get_settings
+from app.db import create_engine
+from app.deliveries.models import AttemptOutcome
+from app.worker.claim import Job, claim_batch, finish
+from app.worker.results import AttemptResult
+from app.worker.sender import build_client, send
 
 logger = logging.getLogger("app.worker")
 
+# At DEBUG they log request lines, URL included.
+_QUIET_LOGGERS = ("httpx", "httpcore")
+
+
+async def _wait_for_stop(stop: asyncio.Event, seconds: float) -> None:
+    # Waiting on the event, not sleeping: a stop request wakes the loop at once.
+    with contextlib.suppress(TimeoutError):
+        await asyncio.wait_for(stop.wait(), timeout=seconds)
+
+
+async def _process(
+    job: Job,
+    sessionmaker: async_sessionmaker[AsyncSession],
+    client: httpx.AsyncClient,
+    settings: Settings,
+) -> None:
+    """Send one claimed delivery and record the result. Never raises."""
+    try:
+        result = await send(client, job, settings)
+    except Exception as exc:
+        # A bug in our own code. The delivery stays `processing`; the lease will cover it once
+        # reclaim exists. The exception type only: its text could hold anything.
+        logger.error("delivery.send_failed delivery_id=%s error=%s", job.delivery_id, type(exc))
+        return
+    try:
+        async with sessionmaker() as session:
+            owned = await finish(session, job, result)
+    except (SQLAlchemyError, OSError):
+        logger.warning("worker.finish_failed delivery_id=%s", job.delivery_id)
+        return
+    _log_result(job, result, owned)
+
+
+def _log_result(job: Job, result: AttemptResult, owned: bool) -> None:
+    if not owned:
+        logger.warning(
+            "delivery.lease_lost delivery_id=%s attempt=%s", job.delivery_id, job.attempt_number
+        )
+    elif result.outcome == AttemptOutcome.SUCCESS:
+        logger.info(
+            "delivery.succeeded delivery_id=%s attempt=%s http_status=%s duration_ms=%s",
+            job.delivery_id,
+            job.attempt_number,
+            result.http_status,
+            result.duration_ms,
+        )
+    else:
+        logger.info(
+            "delivery.dead_lettered delivery_id=%s attempt=%s outcome=%s error_code=%s",
+            job.delivery_id,
+            job.attempt_number,
+            result.outcome,
+            result.error_code,
+        )
+
 
 async def run(settings: Settings, stop: asyncio.Event) -> None:
-    logger.info("worker.started poll_interval=%s", settings.worker_poll_interval_seconds)
-    while not stop.is_set():
-        # Waiting on the event, not sleeping: a stop request wakes the loop at once.
-        # A timeout just means the next iteration; there is nothing to deliver yet.
-        with contextlib.suppress(TimeoutError):
-            await asyncio.wait_for(stop.wait(), timeout=settings.worker_poll_interval_seconds)
+    for name in _QUIET_LOGGERS:
+        logging.getLogger(name).setLevel(logging.WARNING)
+    logger.info(
+        "worker.started poll_interval=%s batch_size=%s",
+        settings.worker_poll_interval_seconds,
+        settings.worker_batch_size,
+    )
+    engine = create_engine(settings)
+    # expire_on_commit=False: expired attributes would lazy-load outside an await.
+    sessionmaker = async_sessionmaker(engine, expire_on_commit=False)
+    try:
+        async with build_client(settings) as client:
+            while not stop.is_set():
+                try:
+                    async with sessionmaker() as session:
+                        jobs = await claim_batch(
+                            session, settings.worker_batch_size, settings.lease_seconds
+                        )
+                except (SQLAlchemyError, OSError):
+                    logger.warning("worker.claim_failed")
+                    jobs = []
+                if jobs:
+                    # A batch is one claim followed by all its sends at once. In-flight
+                    # attempts finish (and record their result) even after a stop request.
+                    await asyncio.gather(
+                        *(_process(job, sessionmaker, client, settings) for job in jobs)
+                    )
+                # A full batch means there is probably more work: claim again at once.
+                if len(jobs) < settings.worker_batch_size:
+                    await _wait_for_stop(stop, settings.worker_poll_interval_seconds)
+    finally:
+        await engine.dispose()
     logger.info("worker.stopping")
 
 

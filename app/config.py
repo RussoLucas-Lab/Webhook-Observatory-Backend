@@ -44,6 +44,10 @@ class Settings(BaseSettings):
     max_ingest_body_bytes: int = Field(default=1_048_576, gt=0)
     health_db_timeout_seconds: float = Field(default=2.0, gt=0)
     worker_poll_interval_seconds: float = Field(default=1.0, gt=0)
+    # Deliveries a worker claims at once, and so sends concurrently.
+    worker_batch_size: int = Field(default=10, ge=1, le=100)
+    # Longer than the longest attempt: 3 s DNS check + 30 s maximum timeout + margin.
+    lease_seconds: int = Field(default=60, ge=45)
     # Fernet key for secrets the app must read back, such as destination auth headers (ADR-0005).
     secrets_encryption_key: SecretStr
     # Local development only: lets destinations point at private hosts such as `httpbin`.

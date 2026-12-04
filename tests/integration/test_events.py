@@ -7,6 +7,7 @@ from fastapi import FastAPI
 from httpx import AsyncClient, Response
 
 from app.events.models import Event
+from tests.integration.delivery_helpers import deliveries_of, setup_route
 
 API = "/api/v1"
 EVENTS = f"{API}/events"
@@ -211,9 +212,45 @@ async def test_detail_body(
 
     assert response.status_code == 200
     detail = response.json()
-    assert set(detail) == SUMMARY_KEYS | {"headers", "query_params", "body", "body_base64"}
+    assert set(detail) == SUMMARY_KEYS | {
+        "headers",
+        "query_params",
+        "body",
+        "body_base64",
+        "deliveries",
+    }
     assert detail["body"] == body
     assert detail["body_base64"] == body_base64
+
+
+async def test_detail_without_deliveries(admin_client: AsyncClient) -> None:
+    event_id = await send(admin_client, await create_endpoint(admin_client))
+
+    response = await admin_client.get(f"{EVENTS}/{event_id}")
+
+    assert response.json()["deliveries"] == []
+
+
+@pytest.mark.usefixtures("fake_dns")
+async def test_detail_lists_the_deliveries_of_the_event(
+    admin_client: AsyncClient, app: FastAPI
+) -> None:
+    endpoint, destinations = await setup_route(admin_client, destinations=2)
+    event_id = await send(admin_client, endpoint)
+    await send(admin_client, endpoint)  # another event: its deliveries are not listed
+
+    response = await admin_client.get(f"{EVENTS}/{event_id}")
+
+    deliveries = response.json()["deliveries"]
+    assert len(deliveries) == 2
+    assert {delivery["destination_id"] for delivery in deliveries} == {
+        d["id"] for d in destinations
+    }
+    assert {delivery["event_id"] for delivery in deliveries} == {event_id}
+    assert [d["id"] for d in deliveries] == [
+        str(row["id"]) for row in await deliveries_of(app, event_id)
+    ]
+    assert all(delivery["status"] == "pending" for delivery in deliveries)
 
 
 @pytest.mark.parametrize("suffix", ["", "/body"])

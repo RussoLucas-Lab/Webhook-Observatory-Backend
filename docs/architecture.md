@@ -79,8 +79,10 @@ Key points (details in [reliability.md](reliability.md)):
 - TX2 is guarded by `attempt_count`: if the lease expired and another worker re-claimed the delivery,
   the stale worker's update matches 0 rows and is discarded.
 - Deliveries of disabled destinations are not claimed (rule 6 in [domain.md](domain.md)).
-- Concurrency inside one worker: `asyncio` tasks bounded by `WORKER_CONCURRENCY`.
+- Concurrency inside one worker: claim up to `WORKER_BATCH_SIZE` deliveries, send them all with
+  `asyncio.gather`, wait for the batch, claim again at once if it was full (else wait the poll interval).
 - Graceful shutdown: on SIGTERM stop claiming, let in-flight attempts finish (bounded by timeout).
+  Compose sets `stop_grace_period: 45s` on the worker, longer than the longest attempt.
 
 ## Code layout
 
@@ -98,12 +100,13 @@ app/
 ├── endpoints/           # same files, plus tokens.py (generation, hashing)
 ├── destinations/        # destinations and endpoint ↔ destination routes
 ├── events/              # includes ingest router
-├── deliveries/          # deliveries, attempts, replay
+├── deliveries/          # deliveries and attempts: models, read API (replay: add-replay)
 └── worker/
-    ├── __main__.py      # loop, signals
-    ├── claim.py         # SQL for claiming / finishing
-    ├── sender.py        # HTTPX client, request building
-    └── retry.py         # classification + backoff (pure functions)
+    ├── __main__.py      # loop, signals, per-delivery processing
+    ├── claim.py         # SQL for claiming / finishing (ADR-0008)
+    ├── sender.py        # HTTPX client, request building, URL check + auth decrypt
+    ├── results.py       # attempt result classification, excerpt (pure functions)
+    └── retry.py         # backoff + retry decision (pure; add-retries-and-dead-letter)
 migrations/              # Alembic
 tests/{unit,integration}/
 docs/  openspec/

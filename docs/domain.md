@@ -55,7 +55,8 @@ stateDiagram-v2
 |---|---|
 | `max_attempts_exhausted` | Retryable errors until `attempt_count == max_attempts` |
 | `non_retryable_response` | e.g. `400`, `401`, `403`, `404`, `422`, or a `3xx` (redirects are not followed) |
-| `destination_rejected` | URL fails safety validation at send time (e.g. now resolves to a private IP) |
+| `destination_rejected` | The destination cannot be sent to as configured: its URL fails safety validation at send time (e.g. now resolves to a private IP), or its auth header cannot be decrypted |
+| `retries_not_enabled` | Retryable error while retries do not exist yet (`deliver-events` only; never produced once `add-retries-and-dead-letter` ships, but old rows keep it) |
 
 ## Endpoint states
 
