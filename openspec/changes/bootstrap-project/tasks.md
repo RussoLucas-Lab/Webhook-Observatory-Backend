@@ -28,27 +28,27 @@
 
 ## 5. Alembic
 
-- [ ] 5.1 `alembic init -t async migrations`; edit `alembic.ini` (no URL, date-based `file_template`) and `migrations/env.py` (URL from settings or from `Config` attribute override, `target_metadata = Base.metadata`, `compare_type=True`, `run_sync` pattern).
-- [ ] 5.2 Create the empty `0001_initial` revision; review it by hand. Verify: `alembic upgrade head` then `alembic downgrade base` both succeed against the dev DB.
+- [x] 5.1 `alembic init -t async migrations`; edit `alembic.ini` (no URL, date-based `file_template`) and `migrations/env.py` (URL from settings or from `Config` attribute override, `target_metadata = Base.metadata`, `compare_type=True`, `run_sync` pattern).
+- [x] 5.2 Create the empty `0001_initial` revision; review it by hand. Verify: `alembic upgrade head` then `alembic downgrade base` both succeed against the dev DB.
 
 ## 6. Test harness against PostgreSQL
 
-- [ ] 6.1 Fill `tests/conftest.py`: test `Settings` from `TEST_DATABASE_URL` (skip integration tests with a message if unset), session fixture running `alembic upgrade head` via `asyncio.to_thread`, `app` + `client` fixtures (lifespan context + `ASGITransport`), truncate-after-each-test isolation fixture over `Base.metadata.sorted_tables` (no-op until tables exist).
-- [ ] 6.2 Integration tests in `tests/integration/test_health.py`: DB reachable → `200 {"status":"ok"}` with `application/json`; no credentials required; migrations applied (`alembic_version` row equals head).
-- [ ] 6.3 Integration test for "API recovers when the database comes back": first request against a disposed/broken pool returns 503, then after restoring the engine/pool the next request returns 200 without recreating the app (document approach in the test docstring).
+- [x] 6.1 Fill `tests/conftest.py`: test `Settings` from `TEST_DATABASE_URL` (skip integration tests with a message if unset), session fixture running `alembic upgrade head` via `asyncio.to_thread`, `app` + `client` fixtures (lifespan context + `ASGITransport`), truncate-after-each-test isolation fixture over `Base.metadata.sorted_tables` (no-op until tables exist).
+- [x] 6.2 Integration tests in `tests/integration/test_health.py`: DB reachable → `200 {"status":"ok"}` with `application/json`; no credentials required; migrations applied (`alembic_version` row equals head).
+- [x] 6.3 Integration test for "API recovers when the database comes back": first request against a disposed/broken pool returns 503, then after restoring the engine/pool the next request returns 200 without recreating the app (document approach in the test docstring).
 
 ## 7. Worker placeholder (`worker-process`)
 
-- [ ] 7.1 Create `app/worker/__init__.py` and `app/worker/__main__.py`: `run(settings, stop_event)` loop waiting on the event with the poll-interval timeout, `main()` with settings loading (non-zero exit on invalid config), signal handlers (fallback for Windows), `worker.started` / `worker.stopping` logs.
-- [ ] 7.2 Unit tests in `tests/unit/test_worker.py`: starts and logs `worker.started`; stop requested with 60 s interval returns within 1 s and logs `worker.stopping`; missing `DATABASE_URL` → non-zero exit naming the setting.
+- [x] 7.1 Create `app/worker/__init__.py` and `app/worker/__main__.py`: `run(settings, stop_event)` loop waiting on the event with the poll-interval timeout, `main()` with settings loading (non-zero exit on invalid config), signal handlers (fallback for Windows), `worker.started` / `worker.stopping` logs.
+- [x] 7.2 Unit tests in `tests/unit/test_worker.py`: starts and logs `worker.started`; stop requested with 60 s interval returns within 1 s and logs `worker.stopping`; missing `DATABASE_URL` → non-zero exit naming the setting.
 
 ## 8. Containers
 
-- [ ] 8.1 Write `Dockerfile` (python:3.13-slim, pinned uv, `/opt/venv`, cached dependency layer, `dev` and `runtime` targets, non-root user).
-- [ ] 8.2 Write `docker/postgres-init/01-create-test-db.sql`.
-- [ ] 8.3 Write `compose.yaml` (`db` with healthcheck + init mount + `pgdata`, `api` target dev with reload + `WATCHFILES_FORCE_POLLING` + mounts incl. `alembic.ini`, `worker`, `httpbin` on 8080; `api` healthcheck calling `/health`).
-- [ ] 8.4 Manual acceptance: `docker compose up -d --build`, `docker compose run --rm api alembic upgrade head`, `curl.exe localhost:8000/health` → 200; `curl.exe localhost:8080/status/200` → 200; `docker compose stop db` → `/health` 503; `docker compose start db` → 200 again; `docker compose stop worker` exits promptly with `worker.stopping` in logs.
-- [ ] 8.5 Verify inside Compose: `docker compose run --rm api pytest` and `docker compose run --rm api ruff check .` pass.
+- [x] 8.1 Write `Dockerfile` (python:3.13-slim, pinned uv, `/opt/venv`, cached dependency layer, `dev` and `runtime` targets, non-root user).
+- [x] 8.2 Write `docker/postgres-init/01-create-test-db.sql`.
+- [x] 8.3 Write `compose.yaml` (`db` with healthcheck + init mount + `pgdata`, `api` target dev with reload + `WATCHFILES_FORCE_POLLING` + mounts incl. `alembic.ini`, `worker`, `httpbin` on 8080; `api` healthcheck calling `/health`).
+- [x] 8.4 Manual acceptance: `docker compose up -d --build`, `docker compose run --rm api alembic upgrade head`, `curl.exe localhost:8000/health` → 200; `curl.exe localhost:8080/status/200` → 200; `docker compose stop db` → `/health` 503; `docker compose start db` → 200 again; `docker compose stop worker` exits promptly with `worker.stopping` in logs.
+- [x] 8.5 Verify inside Compose: `docker compose run --rm api pytest` and `docker compose run --rm api ruff check .` pass.
 
 ## 9. CI
 
