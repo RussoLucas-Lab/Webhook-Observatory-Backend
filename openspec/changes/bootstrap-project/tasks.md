@@ -2,10 +2,10 @@
 
 ## 1. Project tooling
 
-- [ ] 1.1 `uv init` a Python 3.13 project; set name/version in `pyproject.toml`; add runtime deps (`fastapi`, `uvicorn[standard]`, `pydantic-settings`, `sqlalchemy[asyncio]`, `asyncpg`, `alembic`) and dev deps (`pytest`, `pytest-asyncio`, `httpx`, `ruff`); commit `uv.lock`. Verify: `uv sync` succeeds.
-- [ ] 1.2 Configure Ruff in `pyproject.toml` (py313, line-length 100, rules `E,F,I,UP,B,ASYNC,S,SIM,RUF`, `S101` ignored in `tests/`). Verify: `uv run ruff check .` passes on the empty project.
-- [ ] 1.3 Configure pytest in `pyproject.toml` (`asyncio_mode = "auto"`, session loop scope for fixtures and tests, `testpaths = ["tests"]`); create `tests/{unit,integration}/__init__.py` and an empty `tests/conftest.py`. Verify: `uv run pytest` runs (no tests collected is OK).
-- [ ] 1.4 Add `.gitignore` (`.env`, `.venv/`, caches) and `.dockerignore`. Verify: creating `.env` does not show in `git status` (scenario ".env is ignored by git").
+- [x] 1.1 `uv init` a Python 3.13 project; set name/version in `pyproject.toml`; add runtime deps (`fastapi`, `uvicorn[standard]`, `pydantic-settings`, `sqlalchemy[asyncio]`, `asyncpg`, `alembic`) and dev deps (`pytest`, `pytest-asyncio`, `httpx`, `ruff`); commit `uv.lock`. Verify: `uv sync` succeeds.
+- [x] 1.2 Configure Ruff in `pyproject.toml` (py313, line-length 100, rules `E,F,I,UP,B,ASYNC,S,SIM,RUF`, `S101` ignored in `tests/`). Verify: `uv run ruff check .` passes on the empty project.
+- [x] 1.3 Configure pytest in `pyproject.toml` (`asyncio_mode = "auto"`, session loop scope for fixtures and tests, `testpaths = ["tests"]`); create `tests/{unit,integration}/__init__.py` and an empty `tests/conftest.py`. Verify: `uv run pytest` runs (no tests collected is OK).
+- [x] 1.4 Add `.gitignore` (`.env`, `.venv/`, caches) and `.dockerignore`. Verify: creating `.env` does not show in `git status` (scenario ".env is ignored by git").
 
 ## 2. Settings (`app-configuration`)
 
