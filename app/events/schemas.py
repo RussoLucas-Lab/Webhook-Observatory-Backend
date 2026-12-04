@@ -8,6 +8,8 @@ from uuid import UUID
 from fastapi import Query
 from pydantic import AwareDatetime, BaseModel, BeforeValidator, ConfigDict, IPvAnyAddress
 
+from app.deliveries.schemas import DeliveryRead
+
 
 class IngestAccepted(BaseModel):
     event_id: UUID
@@ -36,6 +38,8 @@ class EventDetail(EventSummary):
     # Exactly one of the two is set: text when the bytes are UTF-8, Base64 otherwise.
     body: str | None
     body_base64: str | None
+    # Oldest first.
+    deliveries: list[DeliveryRead]
 
 
 def _not_a_number(value: object) -> object:

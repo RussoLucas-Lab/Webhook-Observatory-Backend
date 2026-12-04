@@ -59,6 +59,8 @@ services:
       db:
         condition: service_healthy
     restart: unless-stopped
+    # An attempt can take up to ~35 s; the default 10 s would SIGKILL it mid-flight.
+    stop_grace_period: 45s
 
   httpbin:
     image: mccutchen/go-httpbin

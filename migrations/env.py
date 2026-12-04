@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 
 from app.config import get_settings
 from app.db import Base
+from app.deliveries import models as _deliveries_models  # noqa: F401  (registers the tables)
 from app.destinations import models as _destinations_models  # noqa: F401  (registers the table)
 from app.endpoints import models as _endpoints_models  # noqa: F401  (registers the table)
 from app.events import models as _events_models  # noqa: F401  (registers the table)

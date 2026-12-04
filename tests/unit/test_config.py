@@ -35,7 +35,7 @@ def test_environment_overrides_dotenv(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_unknown_variables_are_ignored(monkeypatch: pytest.MonkeyPatch) -> None:
-    Path(".env").write_text(f"DATABASE_URL={VALID_URL}\nWORKER_BATCH_SIZE=10\n")
+    Path(".env").write_text(f"DATABASE_URL={VALID_URL}\nWORKER_CONCURRENCY=10\n")
     monkeypatch.setenv("SOME_UNRELATED_VAR", "x")
 
     get_settings()
@@ -263,3 +263,42 @@ def test_example_env_file_lists_every_setting() -> None:
     listed = {line.split("=", 1)[0] for line in lines if "=" in line}
 
     assert {name.upper() for name in Settings.model_fields} <= listed
+
+
+def test_worker_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DATABASE_URL", VALID_URL)
+
+    settings = get_settings()
+
+    assert settings.worker_batch_size == 10
+    assert settings.lease_seconds == 60
+
+
+@pytest.mark.parametrize("value", ["0", "101", "ten"])
+def test_invalid_batch_size_is_rejected(monkeypatch: pytest.MonkeyPatch, value: str) -> None:
+    monkeypatch.setenv("DATABASE_URL", VALID_URL)
+    monkeypatch.setenv("WORKER_BATCH_SIZE", value)
+
+    with pytest.raises(ConfigError, match="WORKER_BATCH_SIZE"):
+        get_settings()
+
+
+def test_lease_shorter_than_the_longest_attempt_is_rejected(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("DATABASE_URL", VALID_URL)
+    monkeypatch.setenv("LEASE_SECONDS", "30")
+
+    with pytest.raises(ConfigError, match="LEASE_SECONDS"):
+        get_settings()
+
+
+def test_custom_worker_settings(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DATABASE_URL", VALID_URL)
+    monkeypatch.setenv("WORKER_BATCH_SIZE", "25")
+    monkeypatch.setenv("LEASE_SECONDS", "90")
+
+    settings = get_settings()
+
+    assert settings.worker_batch_size == 25
+    assert settings.lease_seconds == 90

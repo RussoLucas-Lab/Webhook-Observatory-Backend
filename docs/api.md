@@ -147,15 +147,16 @@ offset (naive or malformed → `422`). In a query string write the offset as `Z`
 `%2B`. An unknown `endpoint_id` or `project_id` gives an empty list, not `404`. Events of disabled
 and revoked endpoints are listed.
 
-Detail adds `headers`, `query_params` (name → list of values), `body` and `body_base64`: `body` is
-text when the bytes are valid UTF-8, otherwise `body_base64` is set.
+Detail adds `headers`, `query_params` (name → list of values), `body`, `body_base64` and
+`deliveries`: `body` is text when the bytes are valid UTF-8, otherwise `body_base64` is set.
+`deliveries` lists every delivery of the event (delivery representation below), oldest first, or
+`[]` when the event had no linked active destination.
 
 `/body` returns the exact bytes with the stored `Content-Type` (`application/octet-stream` if there
 was none) plus `X-Content-Type-Options: nosniff`, `Content-Disposition: attachment` and
 `Content-Security-Policy: sandbox`.
 
-The `deliveries` member of event detail and `replay` arrive with `deliver-events` and `add-replay`;
-the `external_event_id` filter with `deduplicate-events`.
+`replay` arrives with `add-replay`; the `external_event_id` filter with `deduplicate-events`.
 
 ### Deliveries
 
@@ -163,8 +164,23 @@ the `external_event_id` filter with `deduplicate-events`.
 |---|---|---|
 | GET | `/deliveries` | filters: `event_id`, `destination_id`, `status`, `limit`, `cursor` |
 | GET | `/deliveries/{delivery_id}` | |
-| GET | `/deliveries/{delivery_id}/attempts` | ordered by `attempt_number` |
-| POST | `/deliveries/{delivery_id}/cancel` | only `pending` / `retry_scheduled`; else `409` |
+| GET | `/deliveries/{delivery_id}/attempts` | `{ "items": [...] }` ordered by `attempt_number`; not paginated |
+| POST | `/deliveries/{delivery_id}/cancel` | only `pending` / `retry_scheduled`; else `409` (arrives with `add-retries-and-dead-letter`) |
+
+The filters combine with AND. A filter id that matches nothing gives an empty page; a malformed
+UUID or a `status` that is not one of the six delivery statuses is `422` with `errors[].loc` equal
+to `["query", "<name>"]`. Newest first by `created_at`, then `id`.
+
+A delivery has `id`, `event_id`, `destination_id`, `status`, `attempt_count`, `max_attempts`
+(snapshot of the destination's value when the delivery was created), `next_attempt_at`,
+`lease_expires_at`, `last_error_code`, `dead_letter_reason`, `is_replay`, `created_at`,
+`updated_at`, `completed_at`.
+
+An attempt has `id`, `delivery_id`, `attempt_number`, `outcome`, `http_status`, `error_code`,
+`error_message` (fixed text, never the URL), `response_excerpt` (first 2 KB of the destination's
+answer), `started_at`, `finished_at`, `duration_ms`. Neither representation exposes the destination
+URL, its auth header or the request headers. The attempt list is not paginated: a delivery has at
+most `max_attempts` (10) attempts.
 
 ## Conventions
 

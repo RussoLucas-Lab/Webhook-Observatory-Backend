@@ -109,6 +109,11 @@ for listing, and `(destination_id)`.
 | created_at, updated_at | timestamptz | |
 | completed_at | timestamptz | nullable; set on terminal states |
 
+CHECK constraints encode the state machine: `(status = 'processing') = (lease_expires_at IS NOT
+NULL)`, `(status IN ('succeeded','dead_letter','cancelled')) = (completed_at IS NOT NULL)`,
+`(status = 'dead_letter') = (dead_letter_reason IS NOT NULL)`, `max_attempts BETWEEN 1 AND 10`,
+`attempt_count >= 0`.
+
 ### `delivery_attempts`
 
 | Column | Type | Notes |
@@ -119,8 +124,8 @@ for listing, and `(destination_id)`.
 | outcome | enum `attempt_outcome` | `in_progress`, `success`, `retryable_error`, `permanent_error`, `abandoned` |
 | http_status | smallint | nullable |
 | error_code | varchar(80) | nullable, normalized (`timeout`, `connect_error`, `http_503`, `url_rejected`…) |
-| error_message | text | sanitized, short |
-| response_excerpt | text | first 2 KB, decoded leniently |
+| error_message | varchar(200) | fixed text per `error_code`, never the URL or an exception text |
+| response_excerpt | text | first 2048 bytes of the response, decoded leniently (invalid bytes and NUL → U+FFFD), at most 2048 characters |
 | started_at | timestamptz | |
 | finished_at | timestamptz | nullable |
 | duration_ms | integer | nullable |
@@ -135,9 +140,11 @@ for listing, and `(destination_id)`.
 | `events(received_at DESC, id DESC)` | Listing without an endpoint filter |
 | `events(endpoint_id, external_event_id)` unique **partial** `WHERE external_event_id IS NOT NULL` | Deduplication |
 | `deliveries(next_attempt_at)` partial `WHERE status IN ('pending','retry_scheduled')` | Claim due work |
-| `deliveries(lease_expires_at)` partial `WHERE status = 'processing'` | Reclaim expired leases |
-| `deliveries(event_id)` | Event detail → deliveries |
-| `deliveries(destination_id, created_at DESC)` | Per-destination listing |
+| `deliveries(lease_expires_at)` partial `WHERE status = 'processing'` | Reclaim expired leases. **Not created yet**: `add-retries-and-dead-letter` adds it with the reclaim query |
+| `deliveries(created_at DESC, id DESC)` | Listing without filters |
+| `deliveries(event_id, created_at DESC, id DESC)` | Event detail → deliveries; listing by event (replaces a plain `event_id` index) |
+| `deliveries(destination_id, created_at DESC, id DESC)` | Per-destination listing; indexes the FK |
+| `deliveries(event_id, destination_id)` unique **partial** `WHERE NOT is_replay` | One automatic delivery per event and destination; replays exempt |
 | `delivery_attempts(delivery_id, attempt_number)` unique | Attempt history + integrity |
 
 Validate with `EXPLAIN ANALYZE` once there is data; add indexes only when a query needs them.

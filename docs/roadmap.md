@@ -42,7 +42,7 @@ Status legend: ⬜ not started · 🟨 in progress · ✅ archived
 - **Accept:** private/loopback/metadata IPs rejected (unless dev flag); userinfo/scheme/port rejected;
   auth value never returned; cross-project link → `422`.
 
-### ⬜ `deliver-events`
+### ✅ `deliver-events`
 - Ingest creates one `pending` delivery per active linked destination in the same transaction.
 - Worker process: poll, claim with `SKIP LOCKED` + lease, send with HTTPX (timeout, no redirects,
   idempotency headers), record attempt, mark `succeeded` or `dead_letter` (no retries yet).

@@ -4,10 +4,11 @@ import base64
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import Row, Select, select
+from sqlalchemy import Row, Select, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import InstrumentedAttribute
 
+from app.deliveries import service as deliveries
 from app.endpoints.models import EndpointStatus, IngestEndpoint
 from app.events.models import Event
 from app.events.schemas import EventDetail, EventFilters, EventSummary
@@ -23,6 +24,22 @@ _SUMMARY_COLUMNS = (
     Event.body_size,
     Event.source_ip,
     Event.received_at,
+)
+
+
+# One delivery per active destination linked to the endpoint, in the event's transaction: "event
+# accepted" and "job enqueued" are one atomic fact. `max_attempts` is a snapshot. `FOR SHARE OF d`
+# conflicts with the `FOR UPDATE` of a destination PATCH, so once a disable has returned no new
+# delivery is created; two ingests do not block each other. No outbound I/O happens here.
+_CREATE_DELIVERIES = text(
+    """
+    INSERT INTO deliveries (id, event_id, destination_id, status, max_attempts, next_attempt_at)
+    SELECT gen_random_uuid(), :event_id, d.id, 'pending', d.max_attempts, now()
+    FROM endpoint_destinations ed
+    JOIN destinations d ON d.id = ed.destination_id
+    WHERE ed.endpoint_id = :endpoint_id AND d.status = 'active'
+    FOR SHARE OF d
+    """
 )
 
 
@@ -62,7 +79,12 @@ async def store_event(session: AsyncSession, event: Event) -> Event | None:
         await session.rollback()
         return None
     session.add(event)
-    # The INSERT returns `received_at`, set by the database.
+    # Flush, not commit: the deliveries below must go in the same transaction, and the INSERT
+    # returns `received_at`, set by the database.
+    await session.flush()
+    await session.execute(
+        _CREATE_DELIVERIES, {"event_id": event.id, "endpoint_id": event.endpoint_id}
+    )
     await session.commit()
     return event
 
@@ -114,6 +136,7 @@ async def get_detail(session: AsyncSession, event_id: UUID) -> EventDetail | Non
         query_params=row.query_params,
         body=body,
         body_base64=body_base64,
+        deliveries=await deliveries.list_for_event(session, event_id),
     )
 
 

@@ -25,6 +25,12 @@ processed again). Consumers that want per-event dedup can use the event id heade
 
 ### Claim (TX1)
 
+> **Implemented in `deliver-events`:** the `status = 'pending'` branch only (no `retry_scheduled`,
+> no expired-lease branch), with the attempt row inserted at claim time. The SQL below is the target
+> `add-retries-and-dead-letter` extends it to; the fencing in TX2 and the lease are already in
+> place. See ADR-0008. Until then a retryable failure ends the delivery as `dead_letter` with reason
+> `retries_not_enabled` (the attempt outcome is already `retryable_error`).
+
 ```sql
 WITH due AS (
     SELECT d.id
@@ -57,7 +63,11 @@ rows, without blocking each other. The status change + lease make the claim visi
 
 ### Lease
 
-- `lease_seconds` = destination timeout + margin (default `LEASE_SECONDS=60`, must be > 30 s max timeout).
+- `lease_seconds` = destination timeout + margin (default `LEASE_SECONDS=60`, validated `>= 45`: 3 s DNS
+  check + 30 s maximum destination timeout + margin, so a healthy slow attempt is never reclaimed).
+- The whole HTTP exchange is bounded by the destination's `timeout_ms` (an outer `asyncio.timeout`
+  on top of HTTPX's per-operation timeouts, so a destination dripping bytes cannot stretch an
+  attempt); connecting is limited to 5 s.
 - If a worker crashes mid-attempt, the lease expires and another worker reclaims the delivery.
   The crashed attempt counts towards `max_attempts` (it may have reached the destination).
 - Edge case: if the expired lease belonged to the **last** allowed attempt
@@ -82,6 +92,10 @@ locks) during a 10-second HTTP call would block other workers and exhaust connec
 
 ## Classifying results
 
+Implemented in `app/worker/results.py` (the doc below names `retry.py` for the retry decision, which
+arrives with `add-retries-and-dead-letter`). Error messages stored on attempts are fixed texts per
+code: HTTPX exception text contains the URL and is never stored or logged.
+
 | Result | Classification | Action |
 |---|---|---|
 | 2xx | success | `succeeded` |
@@ -91,7 +105,7 @@ locks) during a 10-second HTTP call would block other workers and exhaust connec
 | other 4xx | permanent | `dead_letter` |
 | 5xx | retryable | |
 | timeout, connection error, DNS failure | retryable | |
-| URL rejected by safety check | permanent | `dead_letter` (`destination_rejected`) |
+| URL rejected by safety check, or auth header cannot be decrypted | permanent | `dead_letter` (`destination_rejected`) |
 
 Retryable + attempts left → `retry_scheduled`. Retryable + no attempts left → `dead_letter`
 (`max_attempts_exhausted`). Classification lives in `app/worker/retry.py` as pure functions.

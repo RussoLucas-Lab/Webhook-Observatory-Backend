@@ -31,9 +31,12 @@ async def test_starts_and_keeps_running(
     caplog.set_level(logging.INFO, logger="app.worker")
     stop = asyncio.Event()
     task = asyncio.create_task(run(settings, stop))
-    await asyncio.sleep(0.05)
+    await asyncio.sleep(0.3)
 
     assert "worker.started" in caplog.text
+    assert "batch_size=10" in caplog.text
+    # The database is unreachable: the claim fails, is logged, and the worker keeps running.
+    assert "worker.claim_failed" in caplog.text
     assert not task.done()
 
     stop.set()

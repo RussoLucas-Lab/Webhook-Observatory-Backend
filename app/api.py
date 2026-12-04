@@ -3,6 +3,7 @@
 from fastapi import APIRouter, Depends
 
 from app.auth import require_admin
+from app.deliveries.router import router as deliveries_router
 from app.destinations.router import (
     destinations_router,
     endpoint_destinations_router,
@@ -21,3 +22,4 @@ api_router.include_router(events_router)
 api_router.include_router(project_destinations_router)
 api_router.include_router(destinations_router)
 api_router.include_router(endpoint_destinations_router)
+api_router.include_router(deliveries_router)
