@@ -60,6 +60,26 @@ async def test_check_does_not_hang(client: AsyncClient, monkeypatch: pytest.Monk
     assert time.monotonic() - started < 2
 
 
+async def test_slow_connection_cleanup_does_not_delay_the_response(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Cancelling a stuck query is slow too: SQLAlchemy waits up to 2 s to close the connection."""
+
+    async def slow_to_cancel(engine: object) -> None:
+        try:
+            await asyncio.sleep(30)
+        finally:
+            await asyncio.sleep(2)
+
+    monkeypatch.setattr(service, "_ping", slow_to_cancel)
+    started = time.monotonic()
+
+    response = await client.get("/health")
+
+    assert response.status_code == 503
+    assert time.monotonic() - started < 1.5
+
+
 async def test_health_is_documented(client: AsyncClient) -> None:
     document = (await client.get("/openapi.json")).json()
 
