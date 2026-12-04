@@ -15,10 +15,10 @@
 
 ## 3. Errors (`error-responses`)
 
-- [ ] 3.1 Create `app/errors.py`: `ProblemDetail` model, `problem_response()` helper, handlers for Starlette `HTTPException`, `RequestValidationError` (strip `input`/`ctx`/`url`) and `Exception` (generic 500 + `logger.exception`), `register_exception_handlers(app)`.
-- [ ] 3.2 Create `app/main.py` with `create_app(settings=None)` that registers the handlers, CORS middleware (only when `cors_origins` is non-empty), `logging.basicConfig`, and `app = create_app()`.
+- [x] 3.1 Create `app/errors.py`: `ProblemDetail` model, `problem_response()` helper, handlers for Starlette `HTTPException`, `RequestValidationError` (strip `input`/`ctx`/`url`) and `Exception` (generic 500 + `logger.exception`), `register_exception_handlers(app)`.
+- [x] 3.2 Create `app/main.py` with `create_app(settings=None)` that registers the handlers, CORS middleware (only when `cors_origins` is non-empty), `logging.basicConfig`, and `app = create_app()`.
 - [ ] 3.3 Unit tests in `tests/unit/test_errors.py` using a test-only router: unknown route 404, `POST /health` 405 with `Allow`, deliberate 409, invalid body field 422, values not echoed, malformed JSON 422, unhandled exception 500 without leaking + error logged (`caplog`).
-- [ ] 3.4 Unit tests in `tests/unit/test_cors.py`: CORS disabled by default, allowed origin preflight, disallowed origin.
+- [x] 3.4 Unit tests in `tests/unit/test_cors.py`: CORS disabled by default, allowed origin preflight, disallowed origin.
 
 ## 4. Database and health (`service-health`)
 
