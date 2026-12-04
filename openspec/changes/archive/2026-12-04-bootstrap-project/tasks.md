@@ -53,7 +53,7 @@
 ## 9. CI
 
 - [x] 9.1 Write `.github/workflows/ci.yml` (postgres:17 service with `webhook_observatory_test`, `setup-uv`, Python 3.13, `uv sync --frozen`, `ruff check`, `ruff format --check`, `pytest`, DB URL env vars).
-- [ ] 9.2 Push a branch and confirm the workflow is green (developer step; requires a GitHub remote).
+- [x] 9.2 Push a branch and confirm the workflow is green (developer step; requires a GitHub remote).
 
 ## 10. Docs and wrap-up
 
@@ -61,4 +61,4 @@
 - [x] 10.2 Update `docs/observability.md` (health `503` problem+json + timeout), `docs/testing.md` (truncate isolation strategy) and `docs/dev-environment.md` (point to real `compose.yaml` instead of the sketch).
 - [x] 10.3 Run `ruff check .` and `ruff format --check .` on the whole repo; fix findings.
 - [x] 10.4 Confirm every spec scenario maps to a test (or to the manual check in 8.4 for "Compose up then health" and "Stop signal"); save the testing convention to Engram (`conventions/testing`).
-- [ ] 10.5 Update `docs/roadmap.md` status for `bootstrap-project` when archived (✅).
+- [x] 10.5 Update `docs/roadmap.md` status for `bootstrap-project` when archived (✅).
