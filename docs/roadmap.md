@@ -18,7 +18,7 @@ Status legend: ⬜ not started · 🟨 in progress · ✅ archived
 
 ## Phase 1 — MVP: capture and inspect
 
-### 🟨 `add-admin-auth-and-projects`
+### ✅ `add-admin-auth-and-projects`
 - Bearer admin API key on `/api/v1`. Projects create/list/get/patch. Cursor pagination helper.
 - **Accept:** no/invalid key → `401` problem+json; create → `201`; unknown id → `404`; list paginates stably.
 

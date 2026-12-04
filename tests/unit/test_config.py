@@ -8,6 +8,7 @@ from app.config import ConfigError, Settings, get_settings
 
 ENV_EXAMPLE = Path(__file__).resolve().parents[2] / ".env.example"
 VALID_URL = "postgresql+asyncpg://user:hunter2@db:5432/app"
+VALID_KEY = "admin-key-that-is-long-enough-0123456789"
 
 
 @pytest.fixture(autouse=True)
@@ -16,6 +17,8 @@ def isolated_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[No
     for name in Settings.model_fields:
         monkeypatch.delenv(name.upper(), raising=False)
     monkeypatch.chdir(tmp_path)
+    # A valid key by default, so each test fails only for the reason it is about.
+    monkeypatch.setenv("ADMIN_API_KEY", VALID_KEY)
     get_settings.cache_clear()
     yield
     get_settings.cache_clear()
@@ -66,6 +69,41 @@ def test_defaults_are_applied(monkeypatch: pytest.MonkeyPatch) -> None:
     assert settings.cors_origins == []
     assert settings.worker_poll_interval_seconds == 1.0
     assert settings.health_db_timeout_seconds == 2.0
+
+
+def test_missing_admin_api_key_is_reported(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DATABASE_URL", VALID_URL)
+    monkeypatch.delenv("ADMIN_API_KEY")
+
+    with pytest.raises(ConfigError, match="ADMIN_API_KEY"):
+        get_settings()
+
+
+@pytest.mark.parametrize("key", ["short-key-123", "k" * 31])
+def test_short_admin_api_key_is_rejected(monkeypatch: pytest.MonkeyPatch, key: str) -> None:
+    monkeypatch.setenv("DATABASE_URL", VALID_URL)
+    monkeypatch.setenv("ADMIN_API_KEY", key)
+
+    with pytest.raises(ConfigError, match="ADMIN_API_KEY") as error:
+        get_settings()
+
+    assert key not in str(error.value)
+
+
+def test_admin_api_key_of_minimum_length_is_accepted(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DATABASE_URL", VALID_URL)
+    monkeypatch.setenv("ADMIN_API_KEY", "k" * 32)
+
+    assert get_settings().admin_api_key.get_secret_value() == "k" * 32
+
+
+def test_repr_hides_the_admin_api_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DATABASE_URL", VALID_URL)
+
+    settings = get_settings()
+
+    assert VALID_KEY not in repr(settings)
+    assert VALID_KEY not in str(settings)
 
 
 def test_cors_origins_are_split_on_commas(monkeypatch: pytest.MonkeyPatch) -> None:

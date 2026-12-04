@@ -11,7 +11,9 @@ This file lists the intended surface; the exact behavior is defined in `openspec
 | `/ingest/{token}` | The token in the path. Never accepts the admin key. |
 | `/health` | None |
 
-Missing/invalid admin key → `401` problem+json.
+Missing/invalid admin key → `401` problem+json with `WWW-Authenticate: Bearer`. The response is the
+same whether the header is missing, uses another scheme or carries a wrong key. The `Bearer` scheme
+name is case-insensitive.
 
 ## Public ingest
 
@@ -35,6 +37,13 @@ Any content type is accepted; the body is stored as raw bytes.
 | GET | `/projects` | paginated |
 | GET | `/projects/{project_id}` | |
 | PATCH | `/projects/{project_id}` | name, description |
+
+`name` is 1–120 characters and not unique; `description` is optional. Unknown body fields → `422`.
+Unknown id → `404`; malformed id → `422`.
+
+`PATCH` changes only the members present in the body: an absent member is left as is,
+`"description": null` clears it, and `"name": null` is `422`. `updated_at` changes only when a
+stored value actually changes.
 
 ### Ingest endpoints
 
@@ -96,7 +105,9 @@ Event detail returns `body` as text when it decodes as UTF-8, otherwise `body_ba
 
   Validation errors add `"errors": [{ "loc": [...], "msg": "..." }]`.
 - Pagination: `?limit=50&cursor=<opaque>`; response `{ "items": [...], "next_cursor": "…" | null }`.
-  The cursor encodes the last `(sort_timestamp, id)`. Max `limit` = 200.
+  The cursor encodes the last `(sort_timestamp, id)` (ADR-0007). `limit` is 1–200, default 50.
+  A `limit` out of range or not an integer, or a cursor that cannot be decoded, is `422` with
+  `errors[].loc` pointing at the query parameter.
 - Lists are ordered newest first.
 - Breaking changes go to `/api/v2` (not expected for this project).
 - Secrets are write-only: accepted on create/update, never returned.

@@ -6,6 +6,7 @@ from pathlib import Path
 # `app.main` builds an application at import time, so settings must be loadable before any test
 # module imports it. The placeholder points at a closed port: nothing can be touched by accident.
 os.environ.setdefault("DATABASE_URL", "postgresql+asyncpg://test:test@127.0.0.1:1/test")
+os.environ.setdefault("ADMIN_API_KEY", "test-admin-key-not-a-real-secret-0123456789")
 
 import pytest
 from alembic import command
@@ -64,6 +65,21 @@ async def app(settings: Settings, migrated_database: None) -> AsyncIterator[Fast
 @pytest.fixture
 async def client(app: FastAPI) -> AsyncIterator[AsyncClient]:
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as http:
+        yield http
+
+
+@pytest.fixture
+def auth_headers(settings: Settings) -> dict[str, str]:
+    return {"Authorization": f"Bearer {settings.admin_api_key.get_secret_value()}"}
+
+
+@pytest.fixture
+async def admin_client(app: FastAPI, auth_headers: dict[str, str]) -> AsyncIterator[AsyncClient]:
+    """A client that sends the admin API key on every request."""
+    transport = ASGITransport(app=app)
+    async with AsyncClient(
+        transport=transport, base_url="http://test", headers=auth_headers
+    ) as http:
         yield http
 
 
