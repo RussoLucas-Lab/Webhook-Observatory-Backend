@@ -38,15 +38,22 @@ URLs. Both directions need care.
 
 ## Inbound payload handling
 
-- Size limit per endpoint (`max_body_bytes`, default `MAX_INGEST_BODY_BYTES=1048576`).
+- Global size limit `MAX_INGEST_BODY_BYTES` (default `1048576`; per-endpoint is a possible future change).
   Reject early on `Content-Length`, and also count bytes while streaming the body (the header can lie).
 - Never assume JSON. Store raw bytes.
 - Header and query filtering — **denylist + redaction**, so the operator still sees that a header existed:
   - always redacted: `authorization`, `proxy-authorization`, `cookie`, `set-cookie`, `x-api-key`;
   - redacted if the name contains `token`, `secret`, `password`, `passwd`, `api-key`, `apikey`, `session`;
-  - the endpoint's own `signature_header` is stored truncated (first 8 chars + `…`);
+  - names are compared lower-cased with `_` read as `-` (`access_token`, `API_KEY`);
+  - the endpoint's own `signature_header` is stored truncated (first 8 chars + `…`), with `verify-signatures`;
   - value replaced by `"[REDACTED]"`.
 - Hop-by-hop headers (`connection`, `transfer-encoding`, …) are dropped.
+- A NUL in a query name or value is stored as U+FFFD (`jsonb` rejects it).
+- No DB transaction is open while the body is read, so slow senders cannot exhaust the pool.
+- The raw body download is attacker-controlled content: `nosniff`, `Content-Disposition: attachment`
+  and `Content-Security-Policy: sandbox`.
+- `source_ip` is the TCP peer. Uvicorn runs with `--no-proxy-headers`, so `X-Forwarded-For` is not
+  trusted.
 
 ## Outbound requests: SSRF prevention
 
@@ -81,6 +88,15 @@ Local development: `ALLOW_PRIVATE_DESTINATIONS=true` (only in `.env` for local) 
 
 Never log: tokens, admin key, secrets, signature values, auth headers, full bodies.
 Log ids (`event_id`, `delivery_id`, `endpoint_id`) and normalized error codes instead.
+
+The ingest token is in the URL path, so:
+
+- problem+json `instance` is `/ingest/[REDACTED]`, also for `//ingest/…`;
+- a trailing slash is `404`, not a redirect that would repeat the token in `Location`;
+- a filter on `uvicorn.access` rewrites ingest paths and drops their query string;
+- Uvicorn runs with `--ws none`: it logs WebSocket upgrade paths outside the access log.
+
+A reverse proxy in front of the API would need the same redaction in its own logs.
 
 ## Data retention
 

@@ -1,0 +1,266 @@
+## ADDED Requirements
+
+### Requirement: Accept a webhook on an active endpoint
+`POST /ingest/{token}` SHALL accept a request of any content type for the endpoint whose token is
+`{token}` when that endpoint's status is `active`. It MUST NOT require or check the admin API key.
+It SHALL store the request as a new event of that endpoint and only after the event is durably
+stored respond `202` with a JSON body with exactly the members `event_id` (UUID of the stored
+event), `status` (the string `accepted`) and `received_at` (ISO 8601 timestamp with UTC offset,
+equal to the stored event's `received_at`). Each accepted request MUST create exactly one new event.
+
+#### Scenario: JSON webhook accepted
+- **GIVEN** an active endpoint `E` with token `T`
+- **WHEN** a sender sends `POST /ingest/T` with `Content-Type: application/json` and body `{"type":"payment.succeeded"}`
+- **THEN** the response status is `202` with keys exactly `event_id`, `status`, `received_at` and `status` `accepted`
+- **AND** `GET /api/v1/events/{event_id}` returns that event with `endpoint_id` `E`, `method` `POST`, `content_type` `application/json` and `body_size` `28`
+
+#### Scenario: Every request is a new event
+- **GIVEN** an active endpoint with token `T`
+- **WHEN** a sender sends the same `POST /ingest/T` request twice
+- **THEN** both responses are `202` with different `event_id` values
+
+#### Scenario: No admin key needed
+- **GIVEN** an active endpoint with token `T`
+- **WHEN** a sender sends `POST /ingest/T` without an `Authorization` header
+- **THEN** the response status is `202`
+
+### Requirement: The body is stored byte-exact
+The system SHALL store the request body exactly as received, without parsing, decoding or
+re-serialising it, whatever its content type, together with its size in bytes and the value of the
+`Content-Type` header (or no content type when the header is absent). An empty body MUST be accepted
+and stored with size `0`.
+
+#### Scenario: Non-JSON body
+- **GIVEN** an active endpoint with token `T`
+- **WHEN** a sender sends `POST /ingest/T` with `Content-Type: application/x-www-form-urlencoded` and body `a=1&b=%20x`
+- **THEN** the response status is `202`
+- **AND** `GET /api/v1/events/{event_id}/body` returns exactly the bytes `a=1&b=%20x`
+
+#### Scenario: JSON body is not re-serialised
+- **GIVEN** an active endpoint with token `T`
+- **WHEN** a sender sends a JSON body with unusual spacing and key order, `{ "b":1,  "a" :2 }`
+- **THEN** the stored body is byte-for-byte `{ "b":1,  "a" :2 }`
+
+#### Scenario: Binary body
+- **GIVEN** an active endpoint with token `T`
+- **WHEN** a sender sends `POST /ingest/T` with `Content-Type: application/octet-stream` and the bytes `00 FF FE 80 0A`
+- **THEN** the response status is `202` and the stored body is exactly those 5 bytes
+
+#### Scenario: Empty body without content type
+- **GIVEN** an active endpoint with token `T`
+- **WHEN** a sender sends `POST /ingest/T` with no body and no `Content-Type` header
+- **THEN** the response status is `202`
+- **AND** the event has `body_size` `0` and `content_type` `null`
+
+### Requirement: Unknown, disabled and revoked tokens are indistinguishable
+The system SHALL reject with `404` problem+json a request to `POST /ingest/{token}` whose token
+matches no endpoint, or matches an endpoint that is `disabled` or `revoked`. The status, headers relevant to
+the client (`Content-Type`) and body bytes of these `404` responses MUST be identical for the same
+path in all three cases, so a sender cannot tell whether a token ever existed. No event MUST be
+stored. The admin API key MUST NOT be accepted in place of a token.
+
+#### Scenario: Unknown token
+- **WHEN** a sender sends `POST /ingest/not-a-real-token` with a body
+- **THEN** the response status is `404` problem+json
+- **AND** no event is stored
+
+#### Scenario: Disabled endpoint
+- **GIVEN** endpoint `E` with token `T` is `disabled`
+- **WHEN** a sender sends `POST /ingest/T`
+- **THEN** the response status is `404` problem+json and no event is stored
+- **WHEN** `E` is re-enabled and the sender sends `POST /ingest/T` again
+- **THEN** the response status is `202`
+
+#### Scenario: Revoked endpoint
+- **GIVEN** endpoint `E` with token `T` is `revoked`
+- **WHEN** a sender sends `POST /ingest/T`
+- **THEN** the response status is `404` problem+json and no event is stored
+
+#### Scenario: Identical responses
+- **GIVEN** token `T1` belongs to a disabled endpoint and token `T2` to a revoked endpoint, and `T3` matches no endpoint
+- **WHEN** a sender sends `POST /ingest/T1`, `POST /ingest/T2` and `POST /ingest/T3` with the same body
+- **THEN** all three responses have status `404`, the same `Content-Type` and byte-identical bodies
+
+#### Scenario: Admin key is not a token
+- **WHEN** a sender sends `POST /ingest/<ADMIN_API_KEY>`
+- **THEN** the response status is `404` problem+json and no event is stored
+
+### Requirement: Only POST is accepted
+The ingest route SHALL accept only the `POST` method. Any other method on `/ingest/{token}` MUST be
+rejected with `405` problem+json, whether or not the token is valid, and MUST NOT store an event.
+
+#### Scenario: GET on an ingest URL
+- **GIVEN** an active endpoint with token `T`
+- **WHEN** a sender sends `GET /ingest/T` or `PUT /ingest/T`
+- **THEN** the response status is `405` problem+json
+- **AND** no event is stored
+
+### Requirement: Request body size is limited
+The system SHALL reject with `413` problem+json, storing nothing, any ingest request whose body is
+larger than `MAX_INGEST_BODY_BYTES` bytes. When the request declares a `Content-Length` above the
+limit it MUST be rejected before the body is read. When the length is not declared (chunked transfer
+encoding) the limit MUST still be enforced by counting bytes as they arrive. A body of exactly
+`MAX_INGEST_BODY_BYTES` bytes MUST be accepted. The size check applies only to requests for an
+active endpoint; unknown, disabled and revoked tokens get the `404` defined above.
+
+#### Scenario: Declared length over the limit
+- **GIVEN** `MAX_INGEST_BODY_BYTES` is `1024` and an active endpoint with token `T`
+- **WHEN** a sender sends `POST /ingest/T` with a 1025-byte body and a matching `Content-Length`
+- **THEN** the response status is `413` problem+json
+- **AND** no event is stored
+
+#### Scenario: Chunked body over the limit
+- **GIVEN** `MAX_INGEST_BODY_BYTES` is `1024` and an active endpoint with token `T`
+- **WHEN** a sender sends `POST /ingest/T` with `Transfer-Encoding: chunked`, no `Content-Length`, and 2048 bytes in several chunks
+- **THEN** the response status is `413` problem+json
+- **AND** no event is stored
+
+#### Scenario: Body of exactly the limit
+- **GIVEN** `MAX_INGEST_BODY_BYTES` is `1024` and an active endpoint with token `T`
+- **WHEN** a sender sends `POST /ingest/T` with a 1024-byte body
+- **THEN** the response status is `202` and the event has `body_size` `1024`
+
+#### Scenario: Oversized request to an unknown token
+- **GIVEN** `MAX_INGEST_BODY_BYTES` is `1024`
+- **WHEN** a sender sends `POST /ingest/not-a-real-token` with a 2048-byte body
+- **THEN** the response status is `404` problem+json
+
+### Requirement: Headers are stored filtered and redacted
+The system SHALL store the request headers as an object mapping each lower-cased header name to its
+value; when a header appears more than once its values MUST be joined with `, ` in the order
+received. Hop-by-hop headers (`connection`, `keep-alive`, `proxy-connection`, `te`, `trailer`,
+`transfer-encoding`, `upgrade`) MUST NOT be stored. The value of a sensitive header MUST be stored as
+the string `[REDACTED]`, keeping its name so the operator can see that it was sent. A header is
+sensitive when its name is `authorization`, `proxy-authorization`, `cookie`, `set-cookie` or
+`x-api-key`, or when its name, lower-cased and with `_` read as `-`, contains `token`, `secret`,
+`password`, `passwd`, `api-key`, `apikey` or `session`. Every other header MUST be stored with its
+value unchanged. No stored header value MUST ever contain the original value of a sensitive header.
+
+#### Scenario: Sensitive headers redacted
+- **GIVEN** an active endpoint with token `T`
+- **WHEN** a sender sends `POST /ingest/T` with headers `Authorization: Bearer abc123`, `Cookie: sid=xyz`, `X-Api-Key: k-1`, `X-Webhook-Token: t-2`, `X-Client-Secret: s-3` and `X-Session-Id: s-4`
+- **THEN** the event's `headers` contain `authorization`, `cookie`, `x-api-key`, `x-webhook-token`, `x-client-secret` and `x-session-id`, each with value `[REDACTED]`
+- **AND** none of `abc123`, `sid=xyz`, `k-1`, `t-2`, `s-3`, `s-4` appears anywhere in the event detail response
+
+#### Scenario: Ordinary headers kept
+- **GIVEN** an active endpoint with token `T`
+- **WHEN** a sender sends `POST /ingest/T` with headers `User-Agent: Stripe/1.0` and `X-Request-Id: req_42`
+- **THEN** the event's `headers` contain `user-agent` `Stripe/1.0` and `x-request-id` `req_42`
+
+#### Scenario: Hop-by-hop headers dropped
+- **GIVEN** an active endpoint with token `T`
+- **WHEN** a sender sends a chunked `POST /ingest/T` with `Connection: keep-alive`
+- **THEN** the event's `headers` contain neither `connection` nor `transfer-encoding`
+
+#### Scenario: Repeated header
+- **GIVEN** an active endpoint with token `T`
+- **WHEN** a sender sends `POST /ingest/T` with `X-Tag: a` and `X-Tag: b`
+- **THEN** the event's `headers` contain `x-tag` with value `a, b`
+
+### Requirement: Query parameters are stored filtered and redacted
+The system SHALL store the query parameters of the ingest request as an object mapping each
+parameter name (as sent) to the list of its values in the order received. A parameter is sensitive
+under the same name rules as headers (compared lower-cased, with `_` read as `-`); each value of a
+sensitive parameter MUST be stored as `[REDACTED]`. A request without a query string stores an empty
+object. A NUL character in a decoded parameter name or value MUST be stored as U+FFFD (`�`) instead
+of failing the request.
+
+#### Scenario: Query parameters stored
+- **GIVEN** an active endpoint with token `T`
+- **WHEN** a sender sends `POST /ingest/T?source=stripe&tag=a&tag=b`
+- **THEN** the event's `query_params` is `{"source": ["stripe"], "tag": ["a", "b"]}`
+
+#### Scenario: Sensitive query parameters redacted
+- **GIVEN** an active endpoint with token `T`
+- **WHEN** a sender sends `POST /ingest/T?access_token=abc&API_KEY=def&page=2`
+- **THEN** the event's `query_params` is `{"access_token": ["[REDACTED]"], "API_KEY": ["[REDACTED]"], "page": ["2"]}`
+
+#### Scenario: NUL in a query value
+- **GIVEN** an active endpoint with token `T`
+- **WHEN** a sender sends `POST /ingest/T?x=a%00b`
+- **THEN** the response status is `202` and the event's `query_params` is `{"x": ["a�b"]}`
+
+#### Scenario: No query string
+- **GIVEN** an active endpoint with token `T`
+- **WHEN** a sender sends `POST /ingest/T` without a query string
+- **THEN** the event's `query_params` is `{}`
+
+### Requirement: Source IP is recorded
+The system SHALL record as the event's `source_ip` the IP address of the client connected to the
+API, or no address when it is unknown. Client-supplied forwarding headers such as `X-Forwarded-For`
+MUST NOT be used to determine `source_ip` (they are stored as ordinary headers).
+
+#### Scenario: Peer address recorded
+- **GIVEN** an active endpoint with token `T`
+- **WHEN** a sender connected from `203.0.113.7` sends `POST /ingest/T`
+- **THEN** the event's `source_ip` is `203.0.113.7`
+
+#### Scenario: Forwarded header not trusted
+- **GIVEN** an active endpoint with token `T`
+- **WHEN** a sender connected from `203.0.113.7` sends `POST /ingest/T` with `X-Forwarded-For: 198.51.100.1`
+- **THEN** the event's `source_ip` is `203.0.113.7`
+- **AND** the event's `headers` contain `x-forwarded-for` `198.51.100.1`
+
+### Requirement: Revocation and disabling win over in-flight requests
+An ingest request SHALL store its event only if the endpoint is still `active` at the moment the
+event is stored. If the endpoint is disabled or revoked after the request's token was looked up but
+before its event is stored, the request MUST be rejected with the same `404` problem+json and store
+nothing. Once a revoke request has returned, no ingest request for that endpoint MUST ever be
+accepted.
+
+#### Scenario: Revoked while the body is being received
+- **GIVEN** an active endpoint `E` with token `T`
+- **AND** a sender has started `POST /ingest/T` and the token has been looked up, but the body is not complete
+- **WHEN** `E` is revoked and then the sender completes the body
+- **THEN** the ingest response status is `404` problem+json
+- **AND** no event is stored for `E`
+
+#### Scenario: Concurrent ingest and revoke
+- **GIVEN** an active endpoint `E` with token `T`
+- **WHEN** an ingest request and a revoke for `E` run concurrently
+- **THEN** either the ingest response is `202` and its event exists, or it is `404` and no event was stored
+- **AND** an ingest request sent after the revoke returned gets `404`
+
+### Requirement: The ingest token is not exposed in responses or logs
+The system SHALL NOT include the token in any response of the ingest route, including every error
+response (`404`, `405`, `413`, `422`, `500`): the problem+json `instance` member MUST be `/ingest/[REDACTED]` instead
+of the real path. This also applies to malformed forms of the ingest URL: repeated leading slashes
+(`//ingest/{token}`) and anything after the token, including a trailing slash. Those MUST be
+rejected with `404` problem+json, never redirected, and MUST NOT store an event. No log record emitted by the API process, including the HTTP access log, MUST
+contain the token or the query string of an ingest request; the access log MUST show the ingest path
+as `/ingest/[REDACTED]`.
+
+#### Scenario: Error response does not echo the token
+- **GIVEN** an endpoint with token `T` that is `disabled`
+- **WHEN** a sender sends `POST /ingest/T`
+- **THEN** the response body does not contain `T`
+- **AND** its `instance` is `/ingest/[REDACTED]`
+
+#### Scenario: Oversize error does not echo the token
+- **GIVEN** `MAX_INGEST_BODY_BYTES` is `1024` and an active endpoint with token `T`
+- **WHEN** a sender sends `POST /ingest/T` with a 2048-byte body
+- **THEN** the `413` response body does not contain `T`
+
+#### Scenario: Token and query not logged
+- **GIVEN** log capture at `DEBUG` level, including the HTTP access log
+- **AND** an active endpoint with token `T`
+- **WHEN** a sender sends `POST /ingest/T?api_key=q-secret` and `POST /ingest/unknown-token-xyz`
+- **THEN** no captured log record contains `T`, `q-secret` or `unknown-token-xyz`
+- **AND** the access log records show the path `/ingest/[REDACTED]`
+
+#### Scenario: Trailing slash is not redirected
+- **GIVEN** an active endpoint with token `T`
+- **WHEN** a sender sends `POST /ingest/T/`
+- **THEN** the response status is `404` problem+json and no event is stored
+- **AND** neither the response headers nor the body contain `T`
+
+#### Scenario: Repeated leading slash
+- **GIVEN** an active endpoint with token `T`
+- **WHEN** a sender sends `POST //ingest/T`
+- **THEN** the response status is `404` problem+json, the body does not contain `T`
+- **AND** the access log shows the path as `/ingest/[REDACTED]`
+
+#### Scenario: Accepted response does not echo the token
+- **GIVEN** an active endpoint with token `T`
+- **WHEN** a sender sends `POST /ingest/T`
+- **THEN** the `202` response body and headers do not contain `T`

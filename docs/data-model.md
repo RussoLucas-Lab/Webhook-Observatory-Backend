@@ -39,7 +39,7 @@ erDiagram
 | signature_secret_encrypted | bytea | Fernet; null = no HMAC verification. Added by `verify-signatures` |
 | signature_header | varchar(100) | default `X-Signature`. Added by `verify-signatures` |
 | event_id_header | varchar(100) | nullable; header carrying the provider event id (dedup). Added by `deduplicate-events` |
-| max_body_bytes | integer | default from settings (1 MiB). Added by `capture-events` |
+| max_body_bytes | integer | not created: per-endpoint limit is a possible future change (the global `MAX_INGEST_BODY_BYTES` applies) |
 | created_at, updated_at | timestamptz | |
 | revoked_at | timestamptz | nullable |
 
@@ -76,13 +76,13 @@ Both must belong to the same project (checked in the service).
 |---|---|---|
 | id | uuid PK | |
 | endpoint_id | uuid FK → ingest_endpoints | |
-| external_event_id | varchar(255) | nullable, from `event_id_header` |
+| external_event_id | varchar(255) | nullable, from `event_id_header`. Added by `deduplicate-events` |
 | method | varchar(10) | |
-| content_type | varchar(255) | nullable |
+| content_type | text | nullable; never truncated, the body download sends it back |
 | raw_body | bytea | exact bytes received (ADR-0004) |
-| body_size | integer | |
-| headers | jsonb | filtered + redacted |
-| query_params | jsonb | filtered + redacted |
+| body_size | integer | CHECK `body_size = octet_length(raw_body)` |
+| headers | jsonb | filtered + redacted: `{"name": "value"}`, lower-cased, repeats joined with `, ` |
+| query_params | jsonb | filtered + redacted: `{"name": ["value", …]}` |
 | source_ip | inet | nullable |
 | received_at | timestamptz | default now() |
 
@@ -126,7 +126,8 @@ Both must belong to the same project (checked in the service).
 |---|---|
 | `ingest_endpoints(token_hash)` unique | Ingest lookup |
 | `ingest_endpoints(project_id, created_at DESC, id DESC)` | Listing + cursor pagination |
-| `events(endpoint_id, received_at DESC, id DESC)` | Listing + cursor pagination |
+| `events(endpoint_id, received_at DESC, id DESC)` | Listing one endpoint + cursor pagination |
+| `events(received_at DESC, id DESC)` | Listing without an endpoint filter |
 | `events(endpoint_id, external_event_id)` unique **partial** `WHERE external_event_id IS NOT NULL` | Deduplication |
 | `deliveries(next_attempt_at)` partial `WHERE status IN ('pending','retry_scheduled')` | Claim due work |
 | `deliveries(lease_expires_at)` partial `WHERE status = 'processing'` | Reclaim expired leases |

@@ -10,9 +10,16 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from starlette.exceptions import HTTPException
 
+from app.ingest_paths import REDACTED_INGEST_PATH, carries_ingest_token
+
 logger = logging.getLogger(__name__)
 
 PROBLEM_MEDIA_TYPE = "application/problem+json"
+
+
+def _instance(path: str) -> str:
+    # The ingest token is part of the path: never echo it, whatever the error.
+    return REDACTED_INGEST_PATH if carries_ingest_token(path) else path
 
 
 class FieldError(BaseModel):
@@ -42,7 +49,7 @@ def problem_response(
         status=status,
         detail=detail,
         # Path only: query strings may carry tokens.
-        instance=request.url.path,
+        instance=_instance(request.url.path),
         errors=errors,
     )
     return JSONResponse(
