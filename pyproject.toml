@@ -23,6 +23,10 @@ dev = [
 target-version = "py313"
 line-length = 100
 
+[tool.ruff.format]
+# Code samples in docs and OpenSpec artifacts are illustrative: do not format them.
+exclude = ["*.md"]
+
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "ASYNC", "S", "SIM", "RUF"]
 
