@@ -44,51 +44,12 @@ docker compose run --rm api python -c "from cryptography.fernet import Fernet; p
 | `worker` | app image, `python -m app.worker` | — | scale with `--scale worker=N` |
 | `httpbin` | `mccutchen/go-httpbin` | 8080 | demo destination: `/status/500`, `/status/200`, `/delay/5` |
 
-Target sketch (finalized in the `bootstrap-project` change):
+The definition lives in [`compose.yaml`](../compose.yaml) and [`Dockerfile`](../Dockerfile). Notes:
 
-```yaml
-services:
-  db:
-    image: postgres:17
-    environment:
-      POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: postgres
-      POSTGRES_DB: webhook_observatory
-    ports: ["5432:5432"]
-    volumes:
-      - pgdata:/var/lib/postgresql/data
-      - ./docker/postgres-init:/docker-entrypoint-initdb.d:ro
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres"]
-      interval: 5s
-      retries: 10
-
-  api:
-    build: .
-    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
-    env_file: .env
-    ports: ["8000:8000"]
-    volumes: ["./app:/app/app", "./tests:/app/tests", "./migrations:/app/migrations"]
-    depends_on: { db: { condition: service_healthy } }
-
-  worker:
-    build: .
-    command: python -m app.worker
-    env_file: .env
-    volumes: ["./app:/app/app"]
-    depends_on: { db: { condition: service_healthy } }
-    restart: unless-stopped
-
-  httpbin:
-    image: mccutchen/go-httpbin
-    ports: ["8080:8080"]
-
-volumes:
-  pgdata:
-```
-
-Dockerfile idea: `python:3.13-slim`, copy `uv` from `ghcr.io/astral-sh/uv`, `uv sync --frozen --no-dev`
-(dev image includes dev deps), put `/app/.venv/bin` on `PATH`, run as a non-root user.
+- Published ports are bound to `127.0.0.1` only.
+- `DB_HOST_PORT` changes the host port of `db` if 5432 is taken by a local PostgreSQL.
+- The Dockerfile has a `dev` target (with pytest and Ruff, used by Compose) and a `runtime` target.
+  The virtualenv lives in `/opt/venv` and processes run as a non-root user.
 
 ## Environment variables (`.env.example`)
 
@@ -100,6 +61,8 @@ CORS_ORIGINS=
 
 DATABASE_URL=postgresql+asyncpg://postgres:postgres@db:5432/webhook_observatory
 TEST_DATABASE_URL=postgresql+asyncpg://postgres:postgres@db:5432/webhook_observatory_test
+HEALTH_DB_TIMEOUT_SECONDS=2
+DB_HOST_PORT=5432                              # Compose only
 
 ADMIN_API_KEY=change-me-to-a-long-random-string
 SECRETS_ENCRYPTION_KEY=change-me-fernet-key
