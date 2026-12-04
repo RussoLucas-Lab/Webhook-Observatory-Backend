@@ -17,14 +17,14 @@
 
 - [x] 3.1 Create `app/errors.py`: `ProblemDetail` model, `problem_response()` helper, handlers for Starlette `HTTPException`, `RequestValidationError` (strip `input`/`ctx`/`url`) and `Exception` (generic 500 + `logger.exception`), `register_exception_handlers(app)`.
 - [x] 3.2 Create `app/main.py` with `create_app(settings=None)` that registers the handlers, CORS middleware (only when `cors_origins` is non-empty), `logging.basicConfig`, and `app = create_app()`.
-- [ ] 3.3 Unit tests in `tests/unit/test_errors.py` using a test-only router: unknown route 404, `POST /health` 405 with `Allow`, deliberate 409, invalid body field 422, values not echoed, malformed JSON 422, unhandled exception 500 without leaking + error logged (`caplog`).
+- [x] 3.3 Unit tests in `tests/unit/test_errors.py` using a test-only router: unknown route 404, `POST /health` 405 with `Allow`, deliberate 409, invalid body field 422, values not echoed, malformed JSON 422, unhandled exception 500 without leaking + error logged (`caplog`).
 - [x] 3.4 Unit tests in `tests/unit/test_cors.py`: CORS disabled by default, allowed origin preflight, disallowed origin.
 
 ## 4. Database and health (`service-health`)
 
-- [ ] 4.1 Create `app/db.py`: `Base` with naming convention, engine factory (`pool_pre_ping`, asyncpg connect timeout), `async_sessionmaker(expire_on_commit=False)`, `get_session()` dependency; create/dispose the engine in `create_app`'s lifespan.
-- [ ] 4.2 Create `app/health/{schemas,service,router}.py`: `HealthResponse`, `check_database(engine, timeout)` with `asyncio.timeout`, `GET /health` returning `200` or `503` problem (documented in `responses`); include router in `create_app`.
-- [ ] 4.3 Unit tests in `tests/unit/test_health.py` (no DB): unreachable DB (`127.0.0.1:1`) → 503 problem+json, failure body hides host/user/password/driver text, check does not hang (patched slow query + tiny timeout), OpenAPI documents `/health` with `200` and `503`.
+- [x] 4.1 Create `app/db.py`: `Base` with naming convention, engine factory (`pool_pre_ping`, asyncpg connect timeout), `async_sessionmaker(expire_on_commit=False)`, `get_session()` dependency; create/dispose the engine in `create_app`'s lifespan.
+- [x] 4.2 Create `app/health/{schemas,service,router}.py`: `HealthResponse`, `check_database(engine, timeout)` with `asyncio.timeout`, `GET /health` returning `200` or `503` problem (documented in `responses`); include router in `create_app`.
+- [x] 4.3 Unit tests in `tests/unit/test_health.py` (no DB): unreachable DB (`127.0.0.1:1`) → 503 problem+json, failure body hides host/user/password/driver text, check does not hang (patched slow query + tiny timeout), OpenAPI documents `/health` with `200` and `503`.
 
 ## 5. Alembic
 

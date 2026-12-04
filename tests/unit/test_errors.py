@@ -59,7 +59,7 @@ async def test_unknown_route(client: AsyncClient) -> None:
 
 
 async def test_method_not_allowed_keeps_allow_header(client: AsyncClient) -> None:
-    response = await client.post("/test/conflict")
+    response = await client.post("/health")
 
     assert response.status_code == 405
     assert response.headers["content-type"] == PROBLEM

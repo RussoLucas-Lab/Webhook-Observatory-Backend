@@ -1,20 +1,39 @@
 """FastAPI application factory."""
 
 import logging
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.config import Settings, get_settings
+from app.db import create_engine
 from app.errors import register_exception_handlers
+from app.health.router import router as health_router
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    engine = create_engine(app.state.settings)
+    app.state.engine = engine
+    # expire_on_commit=False: expired attributes would lazy-load outside an await.
+    app.state.sessionmaker = async_sessionmaker(engine, expire_on_commit=False)
+    try:
+        yield
+    finally:
+        await engine.dispose()
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or get_settings()
     logging.basicConfig(level=settings.log_level)
 
-    app = FastAPI(title="Webhook Observatory", version="0.1.0")
+    app = FastAPI(title="Webhook Observatory", version="0.1.0", lifespan=lifespan)
+    app.state.settings = settings
     register_exception_handlers(app)
+    app.include_router(health_router)
 
     if settings.cors_origins:
         app.add_middleware(
