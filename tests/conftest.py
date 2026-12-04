@@ -1,0 +1,76 @@
+import asyncio
+import os
+from collections.abc import AsyncIterator
+from pathlib import Path
+
+# `app.main` builds an application at import time, so settings must be loadable before any test
+# module imports it. The placeholder points at a closed port: nothing can be touched by accident.
+os.environ.setdefault("DATABASE_URL", "postgresql+asyncpg://test:test@127.0.0.1:1/test")
+
+import pytest
+from alembic import command
+from alembic.config import Config
+from fastapi import FastAPI
+from httpx import ASGITransport, AsyncClient
+from sqlalchemy import text
+from sqlalchemy.engine import make_url
+
+from app.config import Settings
+from app.db import Base
+from app.main import create_app
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+@pytest.fixture(scope="session")
+def test_database_url() -> str:
+    # Environment only, not `.env`: its `db` host resolves inside Compose but not on the host.
+    value = os.environ.get("TEST_DATABASE_URL")
+    if not value:
+        pytest.skip("TEST_DATABASE_URL is not set: integration tests need PostgreSQL")
+    # Tests truncate tables: never let them point at a development database.
+    if not (make_url(value).database or "").endswith("_test"):
+        pytest.fail("TEST_DATABASE_URL must name a database ending in '_test'", pytrace=False)
+    return value
+
+
+@pytest.fixture(scope="session")
+def alembic_config(test_database_url: str) -> Config:
+    config = Config(str(ROOT / "alembic.ini"))
+    config.attributes["database_url"] = test_database_url
+    return config
+
+
+@pytest.fixture(scope="session")
+async def migrated_database(alembic_config: Config) -> None:
+    # In a thread: env.py calls asyncio.run(), which fails inside a running loop.
+    await asyncio.to_thread(command.upgrade, alembic_config, "head")
+
+
+@pytest.fixture
+def settings(test_database_url: str) -> Settings:
+    return Settings(app_env="test", database_url=test_database_url)
+
+
+@pytest.fixture
+async def app(settings: Settings, migrated_database: None) -> AsyncIterator[FastAPI]:
+    application = create_app(settings)
+    # ASGITransport does not run the lifespan, which creates and disposes the engine.
+    async with application.router.lifespan_context(application):
+        yield application
+        await _truncate_all(application)
+
+
+@pytest.fixture
+async def client(app: FastAPI) -> AsyncIterator[AsyncClient]:
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as http:
+        yield http
+
+
+async def _truncate_all(application: FastAPI) -> None:
+    """Isolation between tests. A no-op until the first table exists."""
+    tables = ", ".join(f'"{table.name}"' for table in Base.metadata.sorted_tables)
+    if not tables:
+        return
+    async with application.state.engine.begin() as connection:
+        await connection.execute(text(f"TRUNCATE {tables} RESTART IDENTITY CASCADE"))

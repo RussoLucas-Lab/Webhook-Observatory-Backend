@@ -1,0 +1,68 @@
+# Local development stack.
+name: webhook-observatory
+
+x-app: &app
+  image: webhook-observatory-backend:dev
+  build:
+    context: .
+    target: dev
+  env_file: .env
+
+services:
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: webhook_observatory
+    ports: ["127.0.0.1:${DB_HOST_PORT:-5432}:5432"]
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./docker/postgres-init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      # -h localhost: the temporary server used during init only listens on the socket.
+      test: ["CMD-SHELL", "pg_isready -h localhost -U postgres"]
+      interval: 5s
+      retries: 10
+
+  api:
+    <<: *app
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload --reload-dir app
+    environment:
+      # Windows bind mounts do not deliver file events.
+      WATCHFILES_FORCE_POLLING: "true"
+    ports: ["127.0.0.1:8000:8000"]
+    volumes:
+      - ./app:/app/app
+      - ./tests:/app/tests
+      - ./migrations:/app/migrations
+      - ./alembic.ini:/app/alembic.ini:ro
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=3)"
+      interval: 10s
+      timeout: 5s
+      retries: 3
+
+  worker:
+    <<: *app
+    command: python -m app.worker
+    volumes:
+      - ./app:/app/app
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+
+  httpbin:
+    image: mccutchen/go-httpbin
+    ports: ["127.0.0.1:8080:8080"]
+
+volumes:
+  pgdata:

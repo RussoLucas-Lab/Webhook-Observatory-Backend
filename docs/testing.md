@@ -21,8 +21,10 @@ tests/
 
 - Separate database `webhook_observatory_test` on the same `db` container (created by an init script).
 - Session-scoped fixture runs `alembic upgrade head` once (this also tests the migrations).
-- Each test runs inside a transaction that is rolled back, or truncates tables after — pick one in
-  `bootstrap-project` and record it in Engram (`conventions/testing`).
+- Isolation: after each test, `TRUNCATE ... RESTART IDENTITY CASCADE` over all tables.
+  Rollback-per-test was rejected: it cannot test real commits or two concurrent sessions.
+- Integration tests read `TEST_DATABASE_URL` from the environment (not from `.env`) and are skipped
+  when it is unset. The database name must end in `_test`, because tests truncate tables.
 - Worker tests call the claim/finish functions directly; concurrency tests open two sessions and
   assert each delivery is claimed once.
 

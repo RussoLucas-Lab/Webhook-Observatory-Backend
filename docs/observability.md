@@ -53,4 +53,6 @@ Only after logs and metrics are useful.
 ## Health
 
 - `GET /health` → `200 {"status": "ok"}` if the process is up and a `SELECT 1` succeeds.
+- If the database cannot be reached, or does not answer within `HEALTH_DB_TIMEOUT_SECONDS`
+  (default 2), it returns `503` `application/problem+json` with no connection details.
 - Worker: logs a heartbeat every N polls; Docker restart policy `unless-stopped`.

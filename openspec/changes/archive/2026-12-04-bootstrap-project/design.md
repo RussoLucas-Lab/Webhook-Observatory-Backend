@@ -61,6 +61,8 @@ configuration awkward.
 - `SecretStr` makes `repr()`/`str()` print `**********`; code must call `.get_secret_value()`
   explicitly, which makes every use of a secret visible in review.
 - `get_settings()` is `@lru_cache`d — read the environment once per process.
+- `get_settings()` turns a `ValidationError` into a `ConfigError` that names variables as written in the
+  environment (`DATABASE_URL`, not `database_url`) and never includes values.
 - `ADMIN_API_KEY` / `SECRETS_ENCRYPTION_KEY` are **not** declared yet (see Resolved decision 4).
 
 ### D3. Async engine and session lifecycle (`app/db.py`)
@@ -85,7 +87,10 @@ configuration awkward.
 
 ### D4. Health check (`app/health/`)
 
-- `service.check_database(engine, timeout)` runs `SELECT 1` wrapped in `asyncio.timeout(timeout)`.
+- `service.check_database(engine, timeout_seconds)` runs `SELECT 1` in a task and waits for it with
+  `asyncio.wait(timeout=...)`. `asyncio.timeout` was tried first and rejected: it waits for the
+  cancelled query to clean up, and SQLAlchemy spends up to 2 s closing a stuck connection, so a
+  paused database took ~4 s to answer.
   Any `Exception` or timeout → "unavailable". The exception is logged at WARNING with its type only
   (driver messages can contain the host/user), never returned.
 - Router: `200 {"status": "ok"}` (schema `HealthResponse`), else raises a problem `503` via

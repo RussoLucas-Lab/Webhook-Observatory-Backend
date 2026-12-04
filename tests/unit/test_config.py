@@ -1,0 +1,118 @@
+import shutil
+from collections.abc import Iterator
+from pathlib import Path
+
+import pytest
+
+from app.config import ConfigError, Settings, get_settings
+
+ENV_EXAMPLE = Path(__file__).resolve().parents[2] / ".env.example"
+VALID_URL = "postgresql+asyncpg://user:hunter2@db:5432/app"
+
+
+@pytest.fixture(autouse=True)
+def isolated_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """Hide the developer's environment variables and `.env` from every test."""
+    for name in Settings.model_fields:
+        monkeypatch.delenv(name.upper(), raising=False)
+    monkeypatch.chdir(tmp_path)
+    get_settings.cache_clear()
+    yield
+    get_settings.cache_clear()
+
+
+def test_environment_overrides_dotenv(monkeypatch: pytest.MonkeyPatch) -> None:
+    Path(".env").write_text(f"DATABASE_URL={VALID_URL}\nLOG_LEVEL=INFO\n")
+    monkeypatch.setenv("LOG_LEVEL", "DEBUG")
+
+    assert get_settings().log_level == "DEBUG"
+
+
+def test_unknown_variables_are_ignored(monkeypatch: pytest.MonkeyPatch) -> None:
+    Path(".env").write_text(f"DATABASE_URL={VALID_URL}\nWORKER_BATCH_SIZE=10\n")
+    monkeypatch.setenv("SOME_UNRELATED_VAR", "x")
+
+    get_settings()
+
+
+def test_missing_database_url_is_reported() -> None:
+    with pytest.raises(ConfigError, match="DATABASE_URL"):
+        get_settings()
+
+
+def test_wrong_database_driver_is_rejected(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DATABASE_URL", "postgresql://user:pw@db:5432/app")
+
+    with pytest.raises(ConfigError, match="DATABASE_URL"):
+        get_settings()
+
+
+def test_invalid_app_env_is_rejected(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DATABASE_URL", VALID_URL)
+    monkeypatch.setenv("APP_ENV", "staging")
+
+    with pytest.raises(ConfigError, match="APP_ENV"):
+        get_settings()
+
+
+def test_defaults_are_applied(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DATABASE_URL", VALID_URL)
+
+    settings = get_settings()
+
+    assert settings.app_env == "local"
+    assert settings.log_level == "INFO"
+    assert settings.test_database_url is None
+    assert settings.cors_origins == []
+    assert settings.worker_poll_interval_seconds == 1.0
+    assert settings.health_db_timeout_seconds == 2.0
+
+
+def test_cors_origins_are_split_on_commas(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DATABASE_URL", VALID_URL)
+    monkeypatch.setenv("CORS_ORIGINS", "http://localhost:5173, http://localhost:3000,")
+
+    assert get_settings().cors_origins == ["http://localhost:5173", "http://localhost:3000"]
+
+
+def test_repr_hides_the_password(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DATABASE_URL", VALID_URL)
+    monkeypatch.setenv("TEST_DATABASE_URL", VALID_URL)
+
+    settings = get_settings()
+
+    assert "hunter2" not in repr(settings)
+    assert "hunter2" not in str(settings)
+
+
+def test_startup_error_hides_the_password(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DATABASE_URL", "postgresql://user:hunter2@db:5432/app")
+
+    with pytest.raises(ConfigError) as error:
+        get_settings()
+
+    assert "DATABASE_URL" in str(error.value)
+    assert "hunter2" not in str(error.value)
+
+
+def test_validation_error_itself_hides_the_password(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Code that builds `Settings()` directly must not leak either."""
+    monkeypatch.setenv("DATABASE_URL", "postgresql://user:hunter2@db:5432/app")
+
+    with pytest.raises(ValueError) as error:
+        Settings()
+
+    assert "hunter2" not in str(error.value)
+
+
+def test_example_env_file_loads() -> None:
+    shutil.copy(ENV_EXAMPLE, ".env")
+
+    get_settings()
+
+
+def test_example_env_file_lists_every_setting() -> None:
+    lines = ENV_EXAMPLE.read_text().splitlines()
+    listed = {line.split("=", 1)[0] for line in lines if "=" in line}
+
+    assert {name.upper() for name in Settings.model_fields} <= listed

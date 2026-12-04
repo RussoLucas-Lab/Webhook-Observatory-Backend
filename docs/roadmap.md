@@ -7,7 +7,7 @@ Status legend: ⬜ not started · 🟨 in progress · ✅ archived
 
 ## Phase 0 — foundation
 
-### 🟨 `bootstrap-project`
+### ✅ `bootstrap-project`
 - uv project (`pyproject.toml`, Python 3.13), Ruff, pytest config.
 - FastAPI app factory, settings, async engine/session, problem+json handler, `GET /health`.
 - Alembic configured (async), empty initial migration.
