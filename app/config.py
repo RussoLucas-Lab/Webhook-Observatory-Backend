@@ -4,7 +4,14 @@ from functools import lru_cache
 from typing import Annotated, Literal
 from urllib.parse import urlsplit
 
-from pydantic import Field, SecretStr, ValidationError, field_validator
+from cryptography.fernet import Fernet
+from pydantic import (
+    Field,
+    SecretStr,
+    ValidationError,
+    ValidationInfo,
+    field_validator,
+)
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 _DATABASE_SCHEME = "postgresql+asyncpg://"
@@ -37,6 +44,14 @@ class Settings(BaseSettings):
     max_ingest_body_bytes: int = Field(default=1_048_576, gt=0)
     health_db_timeout_seconds: float = Field(default=2.0, gt=0)
     worker_poll_interval_seconds: float = Field(default=1.0, gt=0)
+    # Fernet key for secrets the app must read back, such as destination auth headers (ADR-0005).
+    secrets_encryption_key: SecretStr
+    # Local development only: lets destinations point at private hosts such as `httpbin`.
+    allow_private_destinations: bool = False
+    # NoDecode: take the raw string instead of parsing it as JSON.
+    allowed_destination_ports: Annotated[frozenset[int], NoDecode] = frozenset(
+        {80, 443, 8080, 8443}
+    )
 
     @field_validator("database_url")
     @classmethod
@@ -50,6 +65,39 @@ class Settings(BaseSettings):
     def _require_long_key(cls, value: SecretStr) -> SecretStr:
         if len(value.get_secret_value()) < _ADMIN_API_KEY_MIN_LENGTH:
             raise ValueError(f"must be at least {_ADMIN_API_KEY_MIN_LENGTH} characters long")
+        return value
+
+    @field_validator("secrets_encryption_key")
+    @classmethod
+    def _require_fernet_key(cls, value: SecretStr) -> SecretStr:
+        try:
+            Fernet(value.get_secret_value())
+        except ValueError:
+            # Our own message: the library's might one day include the key.
+            raise ValueError("must be a Fernet key (32 URL-safe base64-encoded bytes)") from None
+        return value
+
+    # A field validator, not a model validator: the error then carries the variable's name.
+    # It relies on `app_env` being declared (and so validated) before this field.
+    @field_validator("allow_private_destinations")
+    @classmethod
+    def _no_private_destinations_in_production(cls, value: bool, info: ValidationInfo) -> bool:
+        if value and info.data.get("app_env") == "production":
+            raise ValueError("must not be true when APP_ENV is production")
+        return value
+
+    @field_validator("allowed_destination_ports", mode="before")
+    @classmethod
+    def _split_ports(cls, value: object) -> object:
+        if isinstance(value, str):
+            return [port.strip() for port in value.split(",") if port.strip()]
+        return value
+
+    @field_validator("allowed_destination_ports")
+    @classmethod
+    def _require_port_range(cls, value: frozenset[int]) -> frozenset[int]:
+        if not value or not all(1 <= port <= 65535 for port in value):
+            raise ValueError("must list ports between 1 and 65535")
         return value
 
     @field_validator("public_base_url")

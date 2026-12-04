@@ -22,18 +22,22 @@ Either keep the repo inside the WSL2 filesystem (`\\wsl$\...`, recommended, also
 ```powershell
 git clone <repo> webhook-observatory-backend
 cd webhook-observatory-backend
-copy .env.example .env          # then fill ADMIN_API_KEY and SECRETS_ENCRYPTION_KEY
+copy .env.example .env          # then replace ADMIN_API_KEY and SECRETS_ENCRYPTION_KEY
 docker compose up -d --build
 docker compose run --rm api alembic upgrade head
 start http://localhost:8000/docs
 ```
 
-Generate secrets:
+Generate secrets (the first prints an admin API key, the second a Fernet key):
 
 ```powershell
 docker compose run --rm api python -c "import secrets; print(secrets.token_urlsafe(32))"
 docker compose run --rm api python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
 ```
+
+`SECRETS_ENCRYPTION_KEY` is required: the API and the worker refuse to start without a valid Fernet
+key. The value in `.env.example` is a fake one, for local use only. Changing the key makes stored
+auth headers unreadable; set them again with `PATCH /api/v1/destinations/{id}`.
 
 ## Services (compose.yaml)
 
@@ -65,11 +69,9 @@ HEALTH_DB_TIMEOUT_SECONDS=2
 DB_HOST_PORT=5432                              # Compose only
 
 ADMIN_API_KEY=change-me-to-a-long-random-string
-SECRETS_ENCRYPTION_KEY=change-me-fernet-key
+SECRETS_ENCRYPTION_KEY=<fernet-key>            # required; generate one (see above)
 
 MAX_INGEST_BODY_BYTES=1048576
-DEFAULT_DELIVERY_TIMEOUT_MS=10000
-DEFAULT_MAX_ATTEMPTS=5
 RETRY_BASE_DELAY_SECONDS=5
 RETRY_MAX_DELAY_SECONDS=900
 ALLOW_PRIVATE_DESTINATIONS=true                 # local only! defaults to false in code

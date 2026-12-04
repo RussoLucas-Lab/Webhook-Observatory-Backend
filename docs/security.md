@@ -34,6 +34,10 @@ URLs. Both directions need care.
 - HMAC secrets and destination auth header values are encrypted with Fernet using
   `SECRETS_ENCRYPTION_KEY` (generate with `Fernet.generate_key()`). See ADR-0005.
 - Secrets are write-only in the API: responses expose `has_signature_secret` / `has_auth_header`.
+- `SECRETS_ENCRYPTION_KEY` is required and validated at startup (`app/crypto.py` does the work).
+- An auth header cannot override the headers the system sets (`Host`, `Content-Length`,
+  `Content-Type`, `Transfer-Encoding`, `Connection`, `User-Agent`, `Idempotency-Key`,
+  `X-Webhook-Observatory-*`), and its value cannot contain control characters (header injection).
 - Losing the key makes stored secrets unreadable → re-enter them. Key rotation is out of scope for V1.
 
 ## Inbound payload handling
@@ -60,15 +64,22 @@ URLs. Both directions need care.
 A destination URL is user input that makes our server send requests. Without checks, it could reach
 `localhost`, the Docker network, or a cloud metadata service. See ADR-0006.
 
-Validation (`app/worker/url_safety.py`), run **on create/update and again before every attempt**:
+Validation (`app/url_safety.py`, shared by the API and the worker), run **on create/update and again
+before every attempt**:
 
 1. Scheme must be `http` or `https`.
-2. No userinfo (`user:pass@host`), no fragment, host required.
+2. No userinfo (`user:pass@host`), no fragment, host required; no whitespace or control characters,
+   at most 2048 characters.
 3. Port must be 80, 443 or in `ALLOWED_DESTINATION_PORTS` (default `80,443,8080,8443`).
-4. Resolve the host (`getaddrinfo`); **every** resolved IP must be public:
-   reject if `ipaddress.ip_address(ip).is_global` is false (covers loopback, private, link-local
-   incl. `169.254.169.254`, multicast, reserved, unspecified), and IPv4-mapped IPv6 is unwrapped first.
-5. Bare IP literals are checked the same way.
+4. Resolve the host (`getaddrinfo`, 3 s timeout); **every** resolved IP must be public. An address
+   is accepted only if it `is_global` and is neither `is_multicast` nor `is_reserved`: this rejects
+   loopback, private, carrier-grade NAT, link-local (incl. `169.254.169.254`), multicast, reserved and
+   unspecified. `is_global` alone is true for multicast and the NAT64 prefix. IPv4-mapped IPv6 is
+   unwrapped first. A host that does not resolve, or times out, is rejected (fail closed).
+5. Bare IP literals, in any notation the resolver accepts, are checked the same way.
+
+Resolution happens before any database query, so a slow name server never holds a transaction or a
+row lock. Error messages and logs carry a reason code, never the URL or the resolved addresses.
 
 Request behavior:
 
@@ -82,7 +93,8 @@ Mitigations for later: pin the connection to the validated IP with a custom tran
 egress rules in any real deployment.
 
 Local development: `ALLOW_PRIVATE_DESTINATIONS=true` (only in `.env` for local) skips step 4 so the
-`httpbin` container can be used as a destination. It must default to `false`.
+`httpbin` container can be used as a destination. It defaults to `false`, and the process refuses to
+start with `true` when `APP_ENV=production`.
 
 ## Logging
 
