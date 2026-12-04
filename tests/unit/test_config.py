@@ -70,6 +70,7 @@ def test_defaults_are_applied(monkeypatch: pytest.MonkeyPatch) -> None:
     assert settings.worker_poll_interval_seconds == 1.0
     assert settings.health_db_timeout_seconds == 2.0
     assert settings.public_base_url == "http://localhost:8000"
+    assert settings.max_ingest_body_bytes == 1_048_576
 
 
 def test_missing_admin_api_key_is_reported(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -138,6 +139,17 @@ def test_invalid_public_base_url_is_rejected(monkeypatch: pytest.MonkeyPatch, ur
     monkeypatch.setenv("PUBLIC_BASE_URL", url)
 
     with pytest.raises(ConfigError, match="PUBLIC_BASE_URL"):
+        get_settings()
+
+
+@pytest.mark.parametrize("value", ["0", "-1", "1MB"])
+def test_invalid_max_ingest_body_bytes_is_rejected(
+    monkeypatch: pytest.MonkeyPatch, value: str
+) -> None:
+    monkeypatch.setenv("DATABASE_URL", VALID_URL)
+    monkeypatch.setenv("MAX_INGEST_BODY_BYTES", value)
+
+    with pytest.raises(ConfigError, match="MAX_INGEST_BODY_BYTES"):
         get_settings()
 
 

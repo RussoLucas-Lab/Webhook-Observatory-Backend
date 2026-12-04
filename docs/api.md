@@ -19,13 +19,24 @@ name is case-insensitive.
 
 | Method | Path | Result |
 |---|---|---|
-| POST | `/ingest/{token}` | `202` stored · `200` duplicate · `401` bad signature · `404` unknown/disabled/revoked · `413` too large |
+| POST | `/ingest/{token}` | `202` stored · `404` unknown/disabled/revoked · `405` other method · `413` too large |
 
 ```json
 { "event_id": "3f6c…", "status": "accepted", "received_at": "2026-01-15T12:30:00Z" }
 ```
 
-Any content type is accepted; the body is stored as raw bytes.
+Any content type is accepted; the body is stored as raw bytes. `202` is sent only after the commit,
+and every accepted request creates a new event. `200` duplicate arrives with `deduplicate-events`;
+`401` bad signature with `verify-signatures`.
+
+- Only `POST`. Any other method is `405`, whether or not the token is valid.
+- A trailing slash, extra path segments or a doubled leading slash are `404`, never a redirect.
+- Errors are problem+json with `instance` always `/ingest/[REDACTED]`, never the token. Unknown,
+  disabled and revoked tokens get byte-identical `404` bodies.
+- `413` when the body is over `MAX_INGEST_BODY_BYTES` (default 1 MiB): from `Content-Length` before
+  reading, and by counting bytes for chunked requests. Exactly the limit is accepted. A bad token is
+  `404` even if the body is too large.
+- Disabling or revoking also applies to requests still being received: they get `404`.
 
 ## Admin API (`/api/v1`)
 
@@ -70,8 +81,9 @@ the endpoint unchanged. Any `PATCH` on a revoked endpoint, including `{}`, is `4
 
 Unknown project or endpoint → `404`; malformed id → `422`.
 
-Signature secret/header (and `has_signature_secret`), `event_id_header` and `max_body_bytes` arrive
-with `verify-signatures`, `deduplicate-events` and `capture-events`.
+Signature secret/header (and `has_signature_secret`) and `event_id_header` arrive with
+`verify-signatures` and `deduplicate-events`. A per-endpoint `max_body_bytes` is a possible future
+change.
 
 ### Destinations and routes
 
@@ -89,12 +101,28 @@ with `verify-signatures`, `deduplicate-events` and `capture-events`.
 
 | Method | Path | Notes |
 |---|---|---|
-| GET | `/events` | filters: `endpoint_id`, `project_id`, `from`, `to`, `external_event_id`, `limit`, `cursor` |
-| GET | `/events/{event_id}` | metadata + body + its deliveries |
+| GET | `/events` | filters: `endpoint_id`, `project_id`, `from`, `to`, `limit`, `cursor` |
+| GET | `/events/{event_id}` | metadata + headers + query + body |
 | GET | `/events/{event_id}/body` | raw bytes with original `Content-Type` |
 | POST | `/events/{event_id}/replay` | body: `{ "destination_id": "…" }` → `201` new delivery |
 
-Event detail returns `body` as text when it decodes as UTF-8, otherwise `body_base64`.
+List items are metadata only: `id`, `endpoint_id`, `project_id`, `method`, `content_type`
+(or `null`), `body_size`, `source_ip` (or `null`), `received_at`.
+
+Filters are combined with AND. `from` is inclusive and `to` exclusive; both are ISO 8601 with a UTC
+offset (naive or malformed → `422`). In a query string write the offset as `Z` or encode `+` as
+`%2B`. An unknown `endpoint_id` or `project_id` gives an empty list, not `404`. Events of disabled
+and revoked endpoints are listed.
+
+Detail adds `headers`, `query_params` (name → list of values), `body` and `body_base64`: `body` is
+text when the bytes are valid UTF-8, otherwise `body_base64` is set.
+
+`/body` returns the exact bytes with the stored `Content-Type` (`application/octet-stream` if there
+was none) plus `X-Content-Type-Options: nosniff`, `Content-Disposition: attachment` and
+`Content-Security-Policy: sandbox`.
+
+The `deliveries` member of event detail and `replay` arrive with `deliver-events` and `add-replay`;
+the `external_event_id` filter with `deduplicate-events`.
 
 ### Deliveries
 

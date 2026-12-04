@@ -26,7 +26,7 @@ Status legend: ⬜ not started · 🟨 in progress · ✅ archived
 - Endpoints create/list/get/patch/revoke. Token generation, SHA-256 hash, prefix; token + `ingest_url` shown once.
 - **Accept:** token never returned after create; DB stores only the hash; revoke is final; disable is reversible.
 
-### ⬜ `capture-events`
+### ✅ `capture-events`
 - `POST /ingest/{token}`: lookup, size limit (header + streaming), raw body, header/query redaction, source IP.
 - `GET /events` (filters + cursor), `GET /events/{id}`, `GET /events/{id}/body`.
 - **Accept:** `202` with event id after commit; `413` over limit; unknown/disabled/revoked → identical `404`;

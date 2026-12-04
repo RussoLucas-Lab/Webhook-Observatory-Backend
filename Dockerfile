@@ -29,4 +29,4 @@ COPY app ./app
 COPY migrations ./migrations
 COPY alembic.ini ./
 USER app
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--no-proxy-headers", "--ws", "none"]

@@ -12,7 +12,9 @@ from app.api import api_router
 from app.config import Settings, get_settings
 from app.db import create_engine
 from app.errors import register_exception_handlers
+from app.events.ingest import router as ingest_router
 from app.health.router import router as health_router
+from app.logging_filters import install_access_log_redaction
 
 
 @asynccontextmanager
@@ -30,11 +32,14 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or get_settings()
     logging.basicConfig(level=settings.log_level)
+    install_access_log_redaction()
 
     app = FastAPI(title="Webhook Observatory", version="0.1.0", lifespan=lifespan)
     app.state.settings = settings
     register_exception_handlers(app)
     app.include_router(health_router)
+    # Public: outside `/api/v1`, so no admin key.
+    app.include_router(ingest_router)
     app.include_router(api_router)
 
     if settings.cors_origins:

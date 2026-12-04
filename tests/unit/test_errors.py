@@ -120,3 +120,14 @@ async def test_unhandled_exception_does_not_leak(
     assert record.exc_info is not None
     assert "/test/boom/{item}" in record.getMessage()
     assert "path-token" not in record.getMessage()
+
+
+@pytest.mark.parametrize(
+    "path", ["/ingest/s3cr3t-token", "/ingest/s3cr3t-token/extra", "//ingest/s3cr3t-token"]
+)
+async def test_ingest_token_is_masked_in_instance(client: AsyncClient, path: str) -> None:
+    # Absolute: httpx would read a leading `//` as a host name.
+    response = await client.get(f"http://test{path}")
+
+    assert response.json()["instance"] == "/ingest/[REDACTED]"
+    assert "s3cr3t-token" not in response.text
