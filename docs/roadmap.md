@@ -36,7 +36,7 @@ Status legend: ⬜ not started · 🟨 in progress · ✅ archived
 
 ## Phase 2 — V1: deliveries (demo-ready)
 
-### ⬜ `add-destinations`
+### ✅ `add-destinations`
 - Destinations CRUD, URL safety validation (shared module), encrypted optional auth header.
 - Link/unlink endpoint ↔ destination (same project only).
 - **Accept:** private/loopback/metadata IPs rejected (unless dev flag); userinfo/scheme/port rejected;

@@ -3,12 +3,14 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
+from cryptography.fernet import Fernet
 
 from app.config import ConfigError, Settings, get_settings
 
 ENV_EXAMPLE = Path(__file__).resolve().parents[2] / ".env.example"
 VALID_URL = "postgresql+asyncpg://user:hunter2@db:5432/app"
 VALID_KEY = "admin-key-that-is-long-enough-0123456789"
+FERNET_KEY = Fernet.generate_key().decode()
 
 
 @pytest.fixture(autouse=True)
@@ -17,8 +19,9 @@ def isolated_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[No
     for name in Settings.model_fields:
         monkeypatch.delenv(name.upper(), raising=False)
     monkeypatch.chdir(tmp_path)
-    # A valid key by default, so each test fails only for the reason it is about.
+    # Valid keys by default, so each test fails only for the reason it is about.
     monkeypatch.setenv("ADMIN_API_KEY", VALID_KEY)
+    monkeypatch.setenv("SECRETS_ENCRYPTION_KEY", FERNET_KEY)
     get_settings.cache_clear()
     yield
     get_settings.cache_clear()
@@ -71,6 +74,8 @@ def test_defaults_are_applied(monkeypatch: pytest.MonkeyPatch) -> None:
     assert settings.health_db_timeout_seconds == 2.0
     assert settings.public_base_url == "http://localhost:8000"
     assert settings.max_ingest_body_bytes == 1_048_576
+    assert settings.allow_private_destinations is False
+    assert settings.allowed_destination_ports == {80, 443, 8080, 8443}
 
 
 def test_missing_admin_api_key_is_reported(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -183,8 +188,72 @@ def test_validation_error_itself_hides_the_password(monkeypatch: pytest.MonkeyPa
     assert "hunter2" not in str(error.value)
 
 
-def test_example_env_file_loads() -> None:
+def test_missing_encryption_key_is_reported(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DATABASE_URL", VALID_URL)
+    monkeypatch.delenv("SECRETS_ENCRYPTION_KEY")
+
+    with pytest.raises(ConfigError, match="SECRETS_ENCRYPTION_KEY"):
+        get_settings()
+
+
+@pytest.mark.parametrize("key", ["change-me-fernet-key", "c2hvcnQ=", "ñandú-key"])
+def test_invalid_encryption_key_is_rejected(monkeypatch: pytest.MonkeyPatch, key: str) -> None:
+    monkeypatch.setenv("DATABASE_URL", VALID_URL)
+    monkeypatch.setenv("SECRETS_ENCRYPTION_KEY", key)
+
+    with pytest.raises(ConfigError, match="SECRETS_ENCRYPTION_KEY") as error:
+        get_settings()
+
+    assert key not in str(error.value)
+
+
+def test_repr_hides_the_encryption_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DATABASE_URL", VALID_URL)
+
+    settings = get_settings()
+
+    assert FERNET_KEY not in repr(settings)
+    assert FERNET_KEY not in str(settings)
+
+
+def test_private_destinations_are_refused_in_production(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DATABASE_URL", VALID_URL)
+    monkeypatch.setenv("APP_ENV", "production")
+    monkeypatch.setenv("ALLOW_PRIVATE_DESTINATIONS", "true")
+
+    with pytest.raises(ConfigError, match="ALLOW_PRIVATE_DESTINATIONS"):
+        get_settings()
+
+
+def test_private_destinations_are_allowed_locally(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DATABASE_URL", VALID_URL)
+    monkeypatch.setenv("APP_ENV", "local")
+    monkeypatch.setenv("ALLOW_PRIVATE_DESTINATIONS", "true")
+
+    assert get_settings().allow_private_destinations is True
+
+
+def test_destination_ports_are_split_on_commas(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DATABASE_URL", VALID_URL)
+    monkeypatch.setenv("ALLOWED_DESTINATION_PORTS", "443, 9000")
+
+    assert get_settings().allowed_destination_ports == {443, 9000}
+
+
+@pytest.mark.parametrize("value", ["0", "70000", "80,http", ""])
+def test_invalid_destination_ports_are_rejected(
+    monkeypatch: pytest.MonkeyPatch, value: str
+) -> None:
+    monkeypatch.setenv("DATABASE_URL", VALID_URL)
+    monkeypatch.setenv("ALLOWED_DESTINATION_PORTS", value)
+
+    with pytest.raises(ConfigError, match="ALLOWED_DESTINATION_PORTS"):
+        get_settings()
+
+
+def test_example_env_file_loads(monkeypatch: pytest.MonkeyPatch) -> None:
     shutil.copy(ENV_EXAMPLE, ".env")
+    monkeypatch.delenv("SECRETS_ENCRYPTION_KEY")
 
     get_settings()
 

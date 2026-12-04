@@ -7,6 +7,8 @@ from pathlib import Path
 # module imports it. The placeholder points at a closed port: nothing can be touched by accident.
 os.environ.setdefault("DATABASE_URL", "postgresql+asyncpg://test:test@127.0.0.1:1/test")
 os.environ.setdefault("ADMIN_API_KEY", "test-admin-key-not-a-real-secret-0123456789")
+# base64 of "test-only-fake-key-not-a-secret!".
+os.environ.setdefault("SECRETS_ENCRYPTION_KEY", "dGVzdC1vbmx5LWZha2Uta2V5LW5vdC1hLXNlY3JldCE=")
 
 import pytest
 from alembic import command
@@ -50,7 +52,13 @@ async def migrated_database(alembic_config: Config) -> None:
 
 @pytest.fixture
 def settings(test_database_url: str) -> Settings:
-    return Settings(app_env="test", database_url=test_database_url)
+    # Explicit values: a developer's `.env` usually allows private destinations.
+    return Settings(
+        app_env="test",
+        database_url=test_database_url,
+        allow_private_destinations=False,
+        allowed_destination_ports="80,443,8080,8443",
+    )
 
 
 @pytest.fixture

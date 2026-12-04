@@ -60,6 +60,9 @@ CHECK `(status = 'revoked') = (revoked_at IS NOT NULL)`.
 | auth_header_value_encrypted | bytea | Fernet, nullable, never returned |
 | created_at, updated_at | timestamptz | |
 
+CHECK constraints: `timeout_ms` and `max_attempts` ranges, and name/value of the auth header both set
+or both `NULL`. Index `(project_id, created_at DESC, id DESC)` for the project listing.
+
 ### `endpoint_destinations`
 
 | Column | Type | Notes |
@@ -68,7 +71,9 @@ CHECK `(status = 'revoked') = (revoked_at IS NOT NULL)`.
 | destination_id | uuid FK | PK part |
 | created_at | timestamptz | |
 
-Both must belong to the same project (checked in the service).
+Both must belong to the same project (checked in the service; `project_id` is immutable on both
+rows, so the check cannot be raced). Indexes: `(endpoint_id, created_at DESC, destination_id DESC)`
+for listing, and `(destination_id)`.
 
 ### `events`
 

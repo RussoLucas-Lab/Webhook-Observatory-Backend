@@ -27,8 +27,12 @@ be required and MUST be at least 32 characters long. `APP_ENV` MUST be one of `l
 MUST be an absolute `http` or `https` URL with a host and without user info, query string or
 fragment (default `http://localhost:8000`); a path prefix is allowed and a trailing slash is
 ignored. `MAX_INGEST_BODY_BYTES` (the largest accepted ingest request body, in bytes) MUST be a
-positive integer (default `1048576`, i.e. 1 MiB). If a required setting is missing or any setting is
-invalid, the process MUST refuse to start and report which setting is wrong.
+positive integer (default `1048576`, i.e. 1 MiB). `SECRETS_ENCRYPTION_KEY` (the key that encrypts
+stored secrets) SHALL be required and MUST be a valid Fernet key (32 bytes, URL-safe base64
+encoded). `ALLOW_PRIVATE_DESTINATIONS` MUST be a boolean (default `false`) and MUST NOT be `true`
+when `APP_ENV` is `production`. `ALLOWED_DESTINATION_PORTS` MUST be a comma-separated list of
+integers between 1 and 65535 (default `80,443,8080,8443`). If a required setting is missing or any
+setting is invalid, the process MUST refuse to start and report which setting is wrong.
 
 #### Scenario: Missing database URL
 - **GIVEN** `DATABASE_URL` is not set anywhere
@@ -57,14 +61,14 @@ invalid, the process MUST refuse to start and report which setting is wrong.
 - **AND** the error message does not contain `short-key-123`
 
 #### Scenario: Admin API key of minimum length
-- **GIVEN** `ADMIN_API_KEY` is exactly 32 characters long and `DATABASE_URL` is valid
+- **GIVEN** `ADMIN_API_KEY` is exactly 32 characters long and `DATABASE_URL` and `SECRETS_ENCRYPTION_KEY` are valid
 - **WHEN** settings are loaded
 - **THEN** loading succeeds
 
 #### Scenario: Defaults applied
-- **GIVEN** only `DATABASE_URL` and `ADMIN_API_KEY` are set
+- **GIVEN** only `DATABASE_URL`, `ADMIN_API_KEY` and `SECRETS_ENCRYPTION_KEY` are set
 - **WHEN** settings are loaded
-- **THEN** `APP_ENV` is `local`, `LOG_LEVEL` is `INFO`, `CORS_ORIGINS` is empty, `WORKER_POLL_INTERVAL_SECONDS` is `1`, the health-check timeout is `2` seconds, `PUBLIC_BASE_URL` is `http://localhost:8000` and `MAX_INGEST_BODY_BYTES` is `1048576`
+- **THEN** `APP_ENV` is `local`, `LOG_LEVEL` is `INFO`, `CORS_ORIGINS` is empty, `WORKER_POLL_INTERVAL_SECONDS` is `1`, the health-check timeout is `2` seconds, `PUBLIC_BASE_URL` is `http://localhost:8000`, `MAX_INGEST_BODY_BYTES` is `1048576`, `ALLOW_PRIVATE_DESTINATIONS` is `false` and `ALLOWED_DESTINATION_PORTS` is `80, 443, 8080, 8443`
 
 #### Scenario: Public base URL with path prefix
 - **GIVEN** `PUBLIC_BASE_URL=https://example.com/observatory/`
@@ -81,11 +85,42 @@ invalid, the process MUST refuse to start and report which setting is wrong.
 - **WHEN** settings are loaded
 - **THEN** loading fails with an error that names `MAX_INGEST_BODY_BYTES`
 
+#### Scenario: Missing encryption key
+- **GIVEN** `DATABASE_URL` and `ADMIN_API_KEY` are valid and `SECRETS_ENCRYPTION_KEY` is not set anywhere
+- **WHEN** settings are loaded
+- **THEN** loading fails with an error that names `SECRETS_ENCRYPTION_KEY`
+
+#### Scenario: Invalid encryption key
+- **GIVEN** `SECRETS_ENCRYPTION_KEY=change-me-fernet-key` (not a valid Fernet key)
+- **WHEN** settings are loaded
+- **THEN** loading fails with an error that names `SECRETS_ENCRYPTION_KEY`
+- **AND** the error message does not contain `change-me-fernet-key`
+
+#### Scenario: Private destinations refused in production
+- **GIVEN** `APP_ENV=production` and `ALLOW_PRIVATE_DESTINATIONS=true`
+- **WHEN** settings are loaded
+- **THEN** loading fails with an error that names `ALLOW_PRIVATE_DESTINATIONS`
+
+#### Scenario: Private destinations allowed locally
+- **GIVEN** `APP_ENV=local` and `ALLOW_PRIVATE_DESTINATIONS=true`
+- **WHEN** settings are loaded
+- **THEN** loading succeeds and `ALLOW_PRIVATE_DESTINATIONS` is `true`
+
+#### Scenario: Custom destination ports
+- **GIVEN** `ALLOWED_DESTINATION_PORTS=443, 9000`
+- **WHEN** settings are loaded
+- **THEN** loading succeeds and the allowed ports are `443` and `9000`
+
+#### Scenario: Invalid destination ports
+- **GIVEN** `ALLOWED_DESTINATION_PORTS` is `0`, `70000` or `80,http`
+- **WHEN** settings are loaded
+- **THEN** loading fails with an error that names `ALLOWED_DESTINATION_PORTS`
+
 ### Requirement: Secret settings are never exposed
 The system SHALL treat settings holding credentials (at least `DATABASE_URL` and
-`TEST_DATABASE_URL`, which embed a password, and `ADMIN_API_KEY`) as secrets: their values MUST NOT
-appear in the string representation of the settings object, in validation error messages, in logs,
-or in any HTTP response.
+`TEST_DATABASE_URL`, which embed a password, `ADMIN_API_KEY` and `SECRETS_ENCRYPTION_KEY`) as
+secrets: their values MUST NOT appear in the string representation of the settings object, in
+validation error messages, in logs, or in any HTTP response.
 
 #### Scenario: Settings repr hides the password
 - **GIVEN** `DATABASE_URL=postgresql+asyncpg://user:hunter2@db:5432/app`
@@ -101,6 +136,11 @@ or in any HTTP response.
 - **GIVEN** `ADMIN_API_KEY=admin-key-that-is-long-enough-0123456789`
 - **WHEN** the settings object is converted to a string or logged
 - **THEN** the output does not contain `admin-key-that-is-long-enough-0123456789`
+
+#### Scenario: Settings repr hides the encryption key
+- **GIVEN** `SECRETS_ENCRYPTION_KEY` is a valid Fernet key `K`
+- **WHEN** the settings object is converted to a string or logged
+- **THEN** the output does not contain `K`
 
 ### Requirement: CORS origins are configurable
 `CORS_ORIGINS` SHALL be a comma-separated list of allowed origins, empty by default. When empty, the

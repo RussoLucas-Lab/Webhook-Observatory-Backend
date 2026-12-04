@@ -92,17 +92,18 @@ app/
 ├── errors.py            # problem+json helpers
 ├── auth.py              # admin API key
 ├── pagination.py        # keyset cursor pagination
+├── crypto.py            # Fernet encryption of stored secrets
+├── url_safety.py        # SSRF checks, shared by the API and the worker
 ├── projects/            # router.py, schemas.py, service.py, models.py
 ├── endpoints/           # same files, plus tokens.py (generation, hashing)
-├── destinations/
+├── destinations/        # destinations and endpoint ↔ destination routes
 ├── events/              # includes ingest router
 ├── deliveries/          # deliveries, attempts, replay
 └── worker/
     ├── __main__.py      # loop, signals
     ├── claim.py         # SQL for claiming / finishing
     ├── sender.py        # HTTPX client, request building
-    ├── retry.py         # classification + backoff (pure functions)
-    └── url_safety.py    # SSRF checks (shared with destinations)
+    └── retry.py         # classification + backoff (pure functions)
 migrations/              # Alembic
 tests/{unit,integration}/
 docs/  openspec/

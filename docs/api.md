@@ -97,6 +97,39 @@ change.
 | DELETE | `/endpoints/{endpoint_id}/destinations/{destination_id}` | unlink (`204`) |
 | GET | `/endpoints/{endpoint_id}/destinations` | linked destinations |
 
+Representation: `id`, `project_id`, `name`, `url`, `status` (`active`/`disabled`), `timeout_ms`,
+`max_attempts`, `auth_header_name` (or `null`), `has_auth_header`, `created_at`, `updated_at`.
+Lists are paginated and include every status. There is no delete: disable instead.
+
+Create requires `name` (1–120 characters, not unique) and `url`. Optional: `timeout_ms`
+(1000–30000, default 10000), `max_attempts` (1–10, default 5) and `auth_header`:
+
+```json
+{ "name": "Billing", "url": "https://hooks.example.com/billing",
+  "auth_header": { "name": "Authorization", "value": "Bearer …" } }
+```
+
+The value is write-only: stored encrypted, never returned, not even masked. `name` is an HTTP token
+of up to 100 characters and cannot be a header the system sets (`Host`, `Content-Length`,
+`Content-Type`, `Transfer-Encoding`, `Connection`, `User-Agent`, `Idempotency-Key`,
+`X-Webhook-Observatory-*`). `value` is 1–4096 characters without control characters.
+
+`PATCH` changes only the members present. An `auth_header` object replaces name and value together;
+`"auth_header": null` removes it; absent keeps it. `null` for any other member, unknown members and
+other statuses are `422`. `updated_at` changes only when a stored value changes (setting an auth
+header always counts).
+
+A `url` that is unsafe (see [security.md](security.md#outbound-requests-ssrf-prevention)) is `422`
+with `errors[].loc` `["body", "url"]`, on create and on every update that includes `url`. The message
+never repeats the URL or the resolved addresses.
+
+Routes: `PUT` and `DELETE` take no body, answer `204` and are idempotent. A revoked endpoint's routes
+are frozen (`409`); listing them still works. Linking across projects is `422` (unlinking such a pair
+is a `204` no-op). Disabled endpoints and destinations can be linked. Unlinking never changes
+events. The linked list is ordered by link time, most recent first.
+
+Unknown project, endpoint or destination → `404`; malformed id → `422`.
+
 ### Events
 
 | Method | Path | Notes |
