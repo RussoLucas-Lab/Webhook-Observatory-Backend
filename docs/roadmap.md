@@ -22,7 +22,7 @@ Status legend: ⬜ not started · 🟨 in progress · ✅ archived
 - Bearer admin API key on `/api/v1`. Projects create/list/get/patch. Cursor pagination helper.
 - **Accept:** no/invalid key → `401` problem+json; create → `201`; unknown id → `404`; list paginates stably.
 
-### ⬜ `add-ingest-endpoints`
+### ✅ `add-ingest-endpoints`
 - Endpoints create/list/get/patch/revoke. Token generation, SHA-256 hash, prefix; token + `ingest_url` shown once.
 - **Accept:** token never returned after create; DB stores only the hash; revoke is final; disable is reversible.
 

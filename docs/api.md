@@ -50,10 +50,28 @@ stored value actually changes.
 | Method | Path | Notes |
 |---|---|---|
 | POST | `/projects/{project_id}/endpoints` | `201`; response includes `token` and `ingest_url` **once** |
-| GET | `/projects/{project_id}/endpoints` | |
-| GET | `/endpoints/{endpoint_id}` | shows `token_prefix`, `has_signature_secret` — never secrets |
-| PATCH | `/endpoints/{endpoint_id}` | name, status (`active`/`disabled`), signature secret/header, event_id_header, max_body_bytes |
-| POST | `/endpoints/{endpoint_id}/revoke` | final |
+| GET | `/projects/{project_id}/endpoints` | paginated; every status, revoked included |
+| GET | `/endpoints/{endpoint_id}` | shows `token_prefix`, never the token or its hash |
+| PATCH | `/endpoints/{endpoint_id}` | name, status (`active`/`disabled`) |
+| POST | `/endpoints/{endpoint_id}/revoke` | `200` + endpoint; final |
+
+Representation: `id`, `project_id`, `name`, `token_prefix`, `status`
+(`active`/`disabled`/`revoked`), `created_at`, `updated_at`, `revoked_at` (set only when revoked).
+
+Create accepts only `name` (1–120 characters, not unique). The response adds `token` and
+`ingest_url` (`<PUBLIC_BASE_URL>/ingest/<token>`) and carries `Cache-Control: no-store`. A lost token
+cannot be recovered: revoke the endpoint and create another.
+
+`PATCH` changes only the members present; `null`, unknown members and `status: revoked` are `422`.
+`updated_at` changes only when a stored value actually changes.
+
+Revoking works from `active` and `disabled` and cannot be undone. Revoking again returns `200` with
+the endpoint unchanged. Any `PATCH` on a revoked endpoint, including `{}`, is `409`.
+
+Unknown project or endpoint → `404`; malformed id → `422`.
+
+Signature secret/header (and `has_signature_secret`), `event_id_header` and `max_body_bytes` arrive
+with `verify-signatures`, `deduplicate-events` and `capture-events`.
 
 ### Destinations and routes
 

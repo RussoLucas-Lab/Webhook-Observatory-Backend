@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 
 from app.config import get_settings
 from app.db import Base
+from app.endpoints import models as _endpoints_models  # noqa: F401  (registers the table)
 from app.projects import models as _projects_models  # noqa: F401  (registers the table)
 
 config = context.config
