@@ -2,13 +2,11 @@ import httpx
 import pytest
 from cryptography.fernet import InvalidToken
 
-from app.deliveries.models import AttemptOutcome, DeliveryStatus
+from app.deliveries.models import AttemptOutcome
 from app.url_safety import UrlRejected
 from app.worker.results import (
-    AttemptResult,
     classify_exception,
     classify_status,
-    delivery_outcome,
     make_excerpt,
     result_from_exception,
     result_from_status,
@@ -57,6 +55,8 @@ def test_status_classification(status: int, outcome: AttemptOutcome, code: str |
         (httpx.RemoteProtocolError("p"), RETRYABLE, "request_error"),
         (httpx.ReadError("r"), RETRYABLE, "request_error"),
         (UrlRejected("non_public_address"), PERMANENT, "url_rejected"),
+        (UrlRejected("host_not_resolvable"), RETRYABLE, "dns_error"),
+        (UrlRejected("port_not_allowed"), PERMANENT, "url_rejected"),
         (InvalidToken(), PERMANENT, "auth_header_unreadable"),
     ],
 )
@@ -67,42 +67,6 @@ def test_exception_classification(exception: Exception, outcome: AttemptOutcome,
 def test_an_unexpected_exception_is_not_classified() -> None:
     with pytest.raises(TypeError):
         classify_exception(ValueError("a bug"))
-
-
-@pytest.mark.parametrize(
-    ("result", "status", "reason"),
-    [
-        (result_from_status(204, "", 5), DeliveryStatus.SUCCEEDED, None),
-        (result_from_status(400, "", 5), DeliveryStatus.DEAD_LETTER, "non_retryable_response"),
-        (result_from_status(302, "", 5), DeliveryStatus.DEAD_LETTER, "non_retryable_response"),
-        (result_from_status(500, "", 5), DeliveryStatus.DEAD_LETTER, "retries_not_enabled"),
-        (result_from_status(429, "", 5), DeliveryStatus.DEAD_LETTER, "retries_not_enabled"),
-        (
-            result_from_exception(httpx.ReadTimeout("t"), 5),
-            DeliveryStatus.DEAD_LETTER,
-            "retries_not_enabled",
-        ),
-        (
-            result_from_exception(UrlRejected("host_not_resolvable"), None),
-            DeliveryStatus.DEAD_LETTER,
-            "destination_rejected",
-        ),
-        (
-            result_from_exception(InvalidToken(), None),
-            DeliveryStatus.DEAD_LETTER,
-            "destination_rejected",
-        ),
-    ],
-)
-def test_delivery_outcome(
-    result: AttemptResult, status: DeliveryStatus, reason: str | None
-) -> None:
-    assert delivery_outcome(result) == (status, reason)
-
-
-def test_an_unfinished_attempt_has_no_delivery_outcome() -> None:
-    with pytest.raises(ValueError, match="not a finished attempt"):
-        delivery_outcome(AttemptResult(outcome=AttemptOutcome.IN_PROGRESS))
 
 
 def test_exception_results_do_not_carry_the_exception_text() -> None:
@@ -125,6 +89,14 @@ def test_url_rejection_names_the_reason_code_only() -> None:
 
     assert result.error_message == "Destination URL rejected: non_public_address."
     assert result.http_status is None
+    assert result.duration_ms is None
+
+
+def test_unresolvable_host_has_a_fixed_message() -> None:
+    result = result_from_exception(UrlRejected("host_not_resolvable"), None)
+
+    assert result.error_code == "dns_error"
+    assert result.error_message == "The destination host could not be resolved."
     assert result.duration_ms is None
 
 

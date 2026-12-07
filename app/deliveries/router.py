@@ -41,3 +41,22 @@ async def list_delivery_attempts(delivery_id: UUID, session: Session) -> Attempt
     if attempts is None:
         raise _not_found()
     return AttemptList(items=attempts)
+
+
+@router.post(
+    "/{delivery_id}/cancel",
+    response_model=DeliveryRead,
+    responses={
+        404: {"description": "Delivery not found."},
+        409: {"description": "The delivery is processing or already finished."},
+    },
+)
+async def cancel_delivery(delivery_id: UUID, session: Session) -> DeliveryRead:
+    """Cancel a delivery that is `pending` or `retry_scheduled`."""
+    try:
+        delivery = await service.cancel(session, delivery_id)
+    except service.NotCancellable as exc:
+        raise HTTPException(409, f"Delivery is {exc.status} and cannot be cancelled.") from None
+    if delivery is None:
+        raise _not_found()
+    return delivery

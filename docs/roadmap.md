@@ -50,7 +50,7 @@ Status legend: ⬜ not started · 🟨 in progress · ✅ archived
 - **Accept:** ingest doesn't wait for destinations; two workers never claim the same delivery;
   attempts record status/duration/excerpt; disabled destinations' deliveries are not claimed.
 
-### ⬜ `add-retries-and-dead-letter`
+### 🟨 `add-retries-and-dead-letter`
 - Result classification, exponential backoff + jitter, `Retry-After`, `retry_scheduled`,
   `dead_letter` with reasons, lease expiry → `abandoned` + reclaim, cancel endpoint.
 - **Accept:** see the failure table in reliability.md.

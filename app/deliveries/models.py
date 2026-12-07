@@ -95,6 +95,12 @@ class Delivery(Base):
             next_attempt_at,
             postgresql_where=text("status IN ('pending', 'retry_scheduled')"),
         ),
+        # Find expired leases. Only in-flight rows are in it, so every poll stays cheap.
+        Index(
+            "ix_deliveries_lease_expires_at",
+            lease_expires_at,
+            postgresql_where=text("status = 'processing'"),
+        ),
         # Keyset listings: unfiltered, by event, by destination (which also indexes the FK).
         Index("ix_deliveries_created_at_id", created_at.desc(), id.desc()),
         Index("ix_deliveries_event_id_created_at_id", event_id, created_at.desc(), id.desc()),

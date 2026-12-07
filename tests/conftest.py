@@ -1,6 +1,7 @@
 import asyncio
+import logging
 import os
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterator
 from pathlib import Path
 
 # `app.main` builds an application at import time, so settings must be loadable before any test
@@ -23,6 +24,16 @@ from app.db import Base
 from app.main import create_app
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+@pytest.fixture(autouse=True)
+def restore_http_log_levels() -> Iterator[None]:
+    """The worker quietens these loggers for the whole process: undo it between tests."""
+    loggers = [logging.getLogger(name) for name in ("httpx", "httpcore")]
+    levels = [logger.level for logger in loggers]
+    yield
+    for logger, level in zip(loggers, levels, strict=True):
+        logger.setLevel(level)
 
 
 @pytest.fixture(scope="session")

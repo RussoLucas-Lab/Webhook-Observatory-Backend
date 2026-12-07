@@ -65,7 +65,7 @@ sequenceDiagram
     participant DB as PostgreSQL
     participant D as Destination
     loop every poll interval
-        W->>DB: TX1: claim due deliveries (SKIP LOCKED), set processing + lease,<br/>attempt_count += 1, insert attempt(started)
+        W->>DB: TX1: recover expired leases, then claim due deliveries (SKIP LOCKED), set processing + lease,<br/>attempt_count += 1, insert attempt(started)
         W->>W: validate URL safety (resolve DNS, reject private IPs)
         W->>D: POST raw body + idempotency headers (timeout, no redirects)
         D-->>W: response / error
@@ -106,7 +106,7 @@ app/
     ├── claim.py         # SQL for claiming / finishing (ADR-0008)
     ├── sender.py        # HTTPX client, request building, URL check + auth decrypt
     ├── results.py       # attempt result classification, excerpt (pure functions)
-    └── retry.py         # backoff + retry decision (pure; add-retries-and-dead-letter)
+    └── retry.py         # backoff + retry decision (pure functions)
 migrations/              # Alembic
 tests/{unit,integration}/
 docs/  openspec/

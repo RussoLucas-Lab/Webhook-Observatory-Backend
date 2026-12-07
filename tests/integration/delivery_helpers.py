@@ -99,3 +99,28 @@ async def finish_delivery(app: FastAPI, delivery_id: UUID | str, status: str) ->
             ),
             {"status": status, "id": UUID(str(delivery_id))},
         )
+
+
+async def execute(app: FastAPI, sql: str, **params: Any) -> None:
+    async with app.state.engine.begin() as connection:
+        await connection.execute(text(sql), params)
+
+
+async def delivery_row(app: FastAPI, delivery_id: UUID | str) -> dict[str, Any]:
+    [row] = await fetch(app, "SELECT * FROM deliveries WHERE id = :id", id=UUID(str(delivery_id)))
+    return row
+
+
+async def expire_leases(app: FastAPI) -> None:
+    """What time would do, without waiting `LEASE_SECONDS`."""
+    await execute(
+        app,
+        "UPDATE deliveries SET lease_expires_at = now() - interval '1 second' "
+        "WHERE status = 'processing'",
+    )
+
+
+async def make_due(app: FastAPI) -> None:
+    await execute(
+        app, "UPDATE deliveries SET next_attempt_at = now() WHERE status = 'retry_scheduled'"
+    )

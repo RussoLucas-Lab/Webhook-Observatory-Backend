@@ -23,22 +23,40 @@ processed again). Consumers that want per-event dedup can use the event id heade
 
 ## PostgreSQL as the queue
 
-### Claim (TX1)
+### Recover and claim (TX1)
 
-> **Implemented in `deliver-events`:** the `status = 'pending'` branch only (no `retry_scheduled`,
-> no expired-lease branch), with the attempt row inserted at claim time. The SQL below is the target
-> `add-retries-and-dead-letter` extends it to; the fencing in TX2 and the lease are already in
-> place. See ADR-0008. Until then a retryable failure ends the delivery as `dead_letter` with reason
-> `retries_not_enabled` (the attempt outcome is already `retryable_error`).
+First, deliveries whose lease expired are taken back (ADR-0009). The owner died, stalled or could
+not write its result, so the attempt is marked `abandoned` and the delivery goes back to the queue,
+or to `dead_letter` if that was its last attempt:
+
+```sql
+WITH expired AS (
+    SELECT d.id, d.attempt_count, (d.attempt_count >= d.max_attempts) AS exhausted
+    FROM deliveries d
+    WHERE d.status = 'processing' AND d.lease_expires_at < now()
+    FOR UPDATE SKIP LOCKED
+),
+abandoned AS (
+    UPDATE delivery_attempts a
+    SET outcome = 'abandoned', finished_at = now(), error_code = 'lease_expired', ...
+    FROM expired e
+    WHERE a.delivery_id = e.id AND a.attempt_number = e.attempt_count AND a.outcome = 'in_progress'
+)
+UPDATE deliveries d
+SET status = CASE WHEN e.exhausted THEN 'dead_letter' ELSE 'retry_scheduled' END, ...
+FROM expired e
+WHERE d.id = e.id;
+```
+
+Then, in the same transaction, due work is claimed:
 
 ```sql
 WITH due AS (
     SELECT d.id
     FROM deliveries d
     JOIN destinations dst ON dst.id = d.destination_id AND dst.status = 'active'
-    WHERE (d.status IN ('pending', 'retry_scheduled') AND d.next_attempt_at <= now())
-       OR (d.status = 'processing' AND d.lease_expires_at < now())
-    ORDER BY d.next_attempt_at
+    WHERE d.status IN ('pending', 'retry_scheduled') AND d.next_attempt_at <= now()
+    ORDER BY d.next_attempt_at, d.id
     LIMIT :batch_size
     FOR UPDATE OF d SKIP LOCKED
 )
@@ -49,14 +67,10 @@ SET status = 'processing',
     updated_at = now()
 FROM due
 WHERE d.id = due.id
-RETURNING d.*;
+RETURNING d.id, d.attempt_count, d.max_attempts;
 ```
 
-In the same transaction:
-
-- mark any previous attempt still `in_progress` for these deliveries as `abandoned`
-  (that's a worker that died or lost its lease);
-- insert the new attempt row (`in_progress`, `attempt_number = attempt_count`).
+and the new attempt row is inserted (`in_progress`, `attempt_number = attempt_count`).
 
 Why it works: `FOR UPDATE … SKIP LOCKED` lets many workers poll concurrently, each locking different
 rows, without blocking each other. The status change + lease make the claim visible after commit.
@@ -68,22 +82,29 @@ rows, without blocking each other. The status change + lease make the claim visi
 - The whole HTTP exchange is bounded by the destination's `timeout_ms` (an outer `asyncio.timeout`
   on top of HTTPX's per-operation timeouts, so a destination dripping bytes cannot stretch an
   attempt); connecting is limited to 5 s.
-- If a worker crashes mid-attempt, the lease expires and another worker reclaims the delivery.
-  The crashed attempt counts towards `max_attempts` (it may have reached the destination).
-- Edge case: if the expired lease belonged to the **last** allowed attempt
-  (`attempt_count >= max_attempts`), don't reclaim it — a small `UPDATE` run before each claim moves
-  it to `dead_letter` (`max_attempts_exhausted`) and marks the attempt `abandoned`.
+- If a worker crashes mid-attempt, the lease expires and the next poll of any worker recovers the
+  delivery. The crashed attempt counts towards `max_attempts` (it may have reached the destination).
+- Recovery ignores the destination's status: a disabled destination's delivery becomes
+  `retry_scheduled` and pauses there (and can be cancelled).
 
 ### Finish (TX2)
 
 ```sql
+-- 1. the delivery, fenced
 UPDATE deliveries
-SET status = :new_status, next_attempt_at = :next, lease_expires_at = NULL, ...
+SET status = :new_status, next_attempt_at = now() + :delay, lease_expires_at = NULL, ...
 WHERE id = :id AND status = 'processing' AND attempt_count = :claimed_attempt;
+
+-- 2. its own attempt, even if the fence failed
+UPDATE delivery_attempts
+SET outcome = :outcome, ...
+WHERE delivery_id = :id AND attempt_number = :claimed_attempt
+  AND outcome IN ('in_progress', 'abandoned');
 ```
 
-If it updates 0 rows, the lease was lost and someone else owns the delivery: log a warning and
-discard the result (the attempt row is still finished for history).
+If the first updates 0 rows, the lease was lost: log a warning and leave the delivery alone. The
+attempt still gets its real outcome, replacing `abandoned`, which explains a duplicate at the
+destination. Every writer locks the delivery before the attempt, so they cannot deadlock.
 
 ### Rule: no transaction across the network
 
@@ -92,35 +113,37 @@ locks) during a 10-second HTTP call would block other workers and exhaust connec
 
 ## Classifying results
 
-Implemented in `app/worker/results.py` (the doc below names `retry.py` for the retry decision, which
-arrives with `add-retries-and-dead-letter`). Error messages stored on attempts are fixed texts per
+`app/worker/results.py` says what happened in an attempt; `app/worker/retry.py` decides what happens
+to the delivery next. Both are pure functions. Error messages stored on attempts are fixed texts per
 code: HTTPX exception text contains the URL and is never stored or logged.
 
 | Result | Classification | Action |
 |---|---|---|
 | 2xx | success | `succeeded` |
 | 3xx | permanent | `dead_letter` (`non_retryable_response`); redirects are not followed |
-| 400, 401, 403, 404, 405, 410, 413, 422 | permanent | `dead_letter` |
 | 408, 425, 429 | retryable | respect `Retry-After` if valid |
-| other 4xx | permanent | `dead_letter` |
-| 5xx | retryable | |
-| timeout, connection error, DNS failure | retryable | |
+| other 4xx | permanent | `dead_letter` (`non_retryable_response`) |
+| 5xx | retryable | respect `Retry-After` if valid |
+| timeout, connection or transport error | retryable | |
+| host cannot be resolved at send time (`dns_error`) | retryable | no request is sent for that attempt |
 | URL rejected by safety check, or auth header cannot be decrypted | permanent | `dead_letter` (`destination_rejected`) |
 
 Retryable + attempts left → `retry_scheduled`. Retryable + no attempts left → `dead_letter`
-(`max_attempts_exhausted`). Classification lives in `app/worker/retry.py` as pure functions.
+(`max_attempts_exhausted`). The limit is the delivery's own `max_attempts` snapshot.
 
 ## Backoff
 
 ```
-delay(n) = min(MAX_DELAY, BASE_DELAY * 2^(n-1))
-delay   += random.uniform(0, 0.2 * delay)        # jitter
-next_attempt_at = now + max(delay, retry_after)   # retry_after capped at MAX_DELAY
+delay = min(MAX_DELAY, BASE_DELAY * 2^(n-1))
+delay = max(delay, min(retry_after, MAX_DELAY))   # only with a valid Retry-After
+delay += random.uniform(0, 0.2 * delay)           # jitter, on top
+next_attempt_at = now() + delay                   # database clock
 ```
 
-`n` = number of the attempt that just failed. Defaults: `BASE_DELAY=5s`, `MAX_DELAY=15min`,
-`max_attempts=5`, `timeout=10s`. With 5 attempts: ~5 s, ~10 s, ~20 s, ~40 s between tries.
-Jitter prevents many failed deliveries from retrying at exactly the same moment.
+`n` = number of the attempt that just failed. Defaults: `RETRY_BASE_DELAY_SECONDS=5`,
+`RETRY_MAX_DELAY_SECONDS=900`, `max_attempts=5`, `timeout=10s`. With 5 attempts: ~5 s, ~10 s, ~20 s,
+~40 s between tries. Jitter prevents many failed deliveries from retrying at exactly the same
+moment. `Retry-After` is seconds or an HTTP-date; it is capped because a third party chooses it.
 
 ## Ingest idempotency (deduplication)
 
@@ -142,14 +165,16 @@ Jitter prevents many failed deliveries from retrying at exactly the same moment.
 
 ## Cancel
 
-Only `pending` or `retry_scheduled` deliveries can be cancelled (`409` otherwise). A `processing`
-delivery can't be cancelled mid-flight; cancel it after it returns to `retry_scheduled`.
+Only `pending` or `retry_scheduled` deliveries can be cancelled (`409` otherwise; cancelling a
+`cancelled` one is a `200` no-op). A `processing` delivery can't be cancelled mid-flight; cancel it
+after it returns to `retry_scheduled`. The row is locked (`FOR UPDATE`), so a cancel and a claim
+cannot both win.
 
 ## Failure scenarios to test
 
 | Scenario | Expected |
 |---|---|
-| Worker killed during HTTP call | lease expires, attempt marked `abandoned`, delivery reclaimed |
+| Worker killed during HTTP call | lease expires, attempt marked `abandoned`, delivery recovered and claimed again |
 | Two workers poll at once | each delivery claimed by exactly one |
 | DB down during ingest | `5xx`, nothing accepted |
 | DB down in worker | worker logs, backs off, resumes; no lost deliveries |
