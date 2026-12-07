@@ -68,4 +68,4 @@
 - [x] 10.5 Run full `docker compose run --rm api pytest`; all green
 - [x] 10.6 Check `/docs`: the cancel operation shows `200` (`DeliveryRead`), `404`, `409`, `422`; no response model exposes a URL, auth value or request headers
 - [x] 10.7 Demo check with Compose (`ALLOW_PRIVATE_DESTINATIONS=true`): destination `http://httpbin:8080/status/503` with `max_attempts` 3 → watch `retry_scheduled` with growing `next_attempt_at`, then `dead_letter` / `max_attempts_exhausted` with three attempts; cancel a `retry_scheduled` delivery (`200`) and a `dead_letter` one (`409`); destination `http://httpbin:8080/delay/3` (longer delays hit go-httpbin's own read timeout, which answers `400` to a POST), `docker compose kill worker` mid-request, `docker compose up -d worker` → after the lease the attempt is `abandoned` and the delivery is attempted again
-- [ ] 10.8 Mark the change ✅ in `docs/roadmap.md` when archiving
+- [x] 10.8 Mark the change ✅ in `docs/roadmap.md` when archiving
