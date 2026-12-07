@@ -75,7 +75,8 @@ before every attempt**:
    is accepted only if it `is_global` and is neither `is_multicast` nor `is_reserved`: this rejects
    loopback, private, carrier-grade NAT, link-local (incl. `169.254.169.254`), multicast, reserved and
    unspecified. `is_global` alone is true for multicast and the NAT64 prefix. IPv4-mapped IPv6 is
-   unwrapped first. A host that does not resolve, or times out, is rejected (fail closed).
+   unwrapped first. A host that does not resolve, or times out, is rejected (fail closed). At send time no request
+   is made, and the attempt is retried later (`dns_error`), checked again from scratch.
 5. Bare IP literals, in any notation the resolver accepts, are checked the same way.
 
 Resolution happens before any database query, so a slow name server never holds a transaction or a

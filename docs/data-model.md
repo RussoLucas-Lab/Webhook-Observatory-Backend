@@ -123,7 +123,7 @@ NULL)`, `(status IN ('succeeded','dead_letter','cancelled')) = (completed_at IS 
 | attempt_number | smallint | unique with delivery_id |
 | outcome | enum `attempt_outcome` | `in_progress`, `success`, `retryable_error`, `permanent_error`, `abandoned` |
 | http_status | smallint | nullable |
-| error_code | varchar(80) | nullable, normalized (`timeout`, `connect_error`, `http_503`, `url_rejected`…) |
+| error_code | varchar(80) | nullable, normalized (`timeout`, `connect_error`, `http_503`, `url_rejected`, `dns_error`, `lease_expired`…) |
 | error_message | varchar(200) | fixed text per `error_code`, never the URL or an exception text |
 | response_excerpt | text | first 2048 bytes of the response, decoded leniently (invalid bytes and NUL → U+FFFD), at most 2048 characters |
 | started_at | timestamptz | |
@@ -140,7 +140,7 @@ NULL)`, `(status IN ('succeeded','dead_letter','cancelled')) = (completed_at IS 
 | `events(received_at DESC, id DESC)` | Listing without an endpoint filter |
 | `events(endpoint_id, external_event_id)` unique **partial** `WHERE external_event_id IS NOT NULL` | Deduplication |
 | `deliveries(next_attempt_at)` partial `WHERE status IN ('pending','retry_scheduled')` | Claim due work |
-| `deliveries(lease_expires_at)` partial `WHERE status = 'processing'` | Reclaim expired leases. **Not created yet**: `add-retries-and-dead-letter` adds it with the reclaim query |
+| `deliveries(lease_expires_at)` partial `WHERE status = 'processing'` | Recover expired leases (migration `0007`) |
 | `deliveries(created_at DESC, id DESC)` | Listing without filters |
 | `deliveries(event_id, created_at DESC, id DESC)` | Event detail → deliveries; listing by event (replaces a plain `event_id` index) |
 | `deliveries(destination_id, created_at DESC, id DESC)` | Per-destination listing; indexes the FK |

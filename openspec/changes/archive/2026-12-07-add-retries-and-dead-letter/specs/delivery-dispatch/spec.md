@@ -1,0 +1,428 @@
+## RENAMED Requirements
+
+- FROM: `### Requirement: Deliveries finish as succeeded or dead-lettered`
+- TO: `### Requirement: Deliveries finish as succeeded, retry-scheduled or dead-lettered`
+
+## MODIFIED Requirements
+
+### Requirement: The worker claims due deliveries exclusively
+The worker SHALL repeatedly claim deliveries that are `pending` or `retry_scheduled` and due
+(`next_attempt_at` not in the future), oldest due first, up to `WORKER_BATCH_SIZE` per claim.
+Claiming a delivery MUST, in one atomic step, set its status to `processing`, increment
+`attempt_count` by one, set `lease_expires_at` to `LEASE_SECONDS` after the claim, and record a new
+attempt with `attempt_number` equal to the new `attempt_count` and outcome `in_progress`. The claim
+MUST be durable before any request is sent to the destination. A delivery MUST NOT be claimed by
+more than one claimer at the same time, whether the claimers are tasks of one worker or separate
+worker processes, and concurrent claimers MUST NOT wait for each other's claimed rows.
+
+#### Scenario: Pending delivery is claimed and attempted
+- **GIVEN** a `pending` delivery to an active destination that answers `200`
+- **WHEN** the worker runs one iteration
+- **THEN** the delivery has `attempt_count` `1` and exactly one attempt with `attempt_number` `1`
+
+#### Scenario: Claimed state before sending
+- **GIVEN** a `pending` delivery to an active destination
+- **WHEN** a claim is made and committed but the request has not been sent yet
+- **THEN** the delivery is `processing` with `attempt_count` `1` and a `lease_expires_at` about `LEASE_SECONDS` in the future
+- **AND** it has one attempt with outcome `in_progress`, a `started_at` and no `finished_at`
+
+#### Scenario: A held claim is skipped, not waited for
+- **GIVEN** three `pending` deliveries to active destinations
+- **AND** claimer A has claimed two of them in a transaction that is still open
+- **WHEN** claimer B claims with a batch size of 10
+- **THEN** B returns immediately with only the third delivery
+
+#### Scenario: Concurrent claimers never share a delivery
+- **GIVEN** 50 due deliveries to active destinations, half `pending` and half `retry_scheduled`
+- **WHEN** 5 claimers, each with a batch size of 20, claim concurrently until nothing is left
+- **THEN** every delivery is claimed exactly once across all claimers
+- **AND** every delivery gains exactly one new attempt
+
+#### Scenario: Batch size respected
+- **GIVEN** `WORKER_BATCH_SIZE` is `2` and five `pending` deliveries are due
+- **WHEN** one claim is made
+- **THEN** exactly two deliveries are claimed, the two with the earliest `next_attempt_at`
+
+#### Scenario: Deliveries not yet due are not claimed
+- **GIVEN** a `pending` delivery whose `next_attempt_at` is in the future
+- **WHEN** a claim is made
+- **THEN** the delivery is not claimed and stays `pending`
+
+#### Scenario: Due retry is claimed as the next attempt
+- **GIVEN** a `retry_scheduled` delivery with `attempt_count` `1` whose `next_attempt_at` has passed
+- **WHEN** a claim is made
+- **THEN** the delivery is `processing` with `attempt_count` `2` and a new attempt with `attempt_number` `2` and outcome `in_progress`
+- **AND** attempt `1` is unchanged
+
+#### Scenario: Retry not yet due is not claimed
+- **GIVEN** a `retry_scheduled` delivery whose `next_attempt_at` is 30 seconds in the future
+- **WHEN** the worker runs several iterations within one second
+- **THEN** the delivery stays `retry_scheduled`, no request is sent and no attempt is added
+
+#### Scenario: Terminal deliveries are not claimed
+- **GIVEN** a `succeeded` delivery, a `dead_letter` delivery and a `cancelled` delivery
+- **WHEN** a claim is made
+- **THEN** none is claimed and none changes
+
+### Requirement: Deliveries of disabled destinations pause
+The worker SHALL NOT claim deliveries whose destination is `disabled`. Such deliveries MUST keep
+their status (`pending` or `retry_scheduled`) with no new attempt, and MUST become claimable again
+when the destination is re-enabled.
+
+#### Scenario: Disabled destination's delivery is not claimed
+- **GIVEN** a `pending` delivery to destination `D`, and `D` is then disabled
+- **WHEN** the worker runs an iteration
+- **THEN** the delivery stays `pending` with `attempt_count` `0` and no attempts
+
+#### Scenario: Scheduled retry pauses while the destination is disabled
+- **GIVEN** a `retry_scheduled` delivery to destination `D` whose `next_attempt_at` has passed, and `D` is then disabled
+- **WHEN** the worker runs an iteration
+- **THEN** the delivery stays `retry_scheduled` with the same `attempt_count` and no new attempt
+
+#### Scenario: Re-enabled destination resumes
+- **GIVEN** a `pending` delivery to a `disabled` destination `D` that answers `200`
+- **WHEN** `D` is re-enabled and the worker runs an iteration
+- **THEN** the delivery becomes `succeeded`
+
+### Requirement: Destination URL is validated before every attempt
+Before sending each attempt, the first one and every retry, the worker SHALL re-apply the
+destination URL safety rules, including resolving the host and rejecting any non-public address
+unless `ALLOW_PRIVATE_DESTINATIONS` is `true`. When the check does not pass the worker MUST NOT
+send any request, and the attempt MUST be recorded with no `http_status` and no `duration_ms`.
+When the URL is rejected by a rule (for example it resolves to a non-public address) the attempt
+MUST have outcome `permanent_error`, `error_code` `url_rejected` and an `error_message` naming the
+reason code only (never the URL or a resolved address), and the delivery MUST become `dead_letter`
+with `dead_letter_reason` `destination_rejected`. When the host cannot be resolved at all (no
+answer, or no answer in time) the attempt MUST have outcome `retryable_error` and `error_code`
+`dns_error`, and the delivery MUST be handled like any other retryable failure.
+
+#### Scenario: Host now resolves to a private address
+- **GIVEN** `ALLOW_PRIVATE_DESTINATIONS` is `false` and a destination `https://hooks.example.com/x` that was public when saved
+- **AND** `hooks.example.com` now resolves to `10.0.0.5`
+- **WHEN** the worker attempts a delivery to it
+- **THEN** no request is sent
+- **AND** the attempt has outcome `permanent_error`, `error_code` `url_rejected` and an `error_message` that contains neither `hooks.example.com` nor `10.0.0.5`
+- **AND** the delivery is `dead_letter` with `dead_letter_reason` `destination_rejected` and `last_error_code` `url_rejected`
+
+#### Scenario: Host no longer resolves
+- **GIVEN** `ALLOW_PRIVATE_DESTINATIONS` is `false`, a destination `https://hooks.example.com/x` with `max_attempts` `3`, and `hooks.example.com` does not resolve
+- **WHEN** the worker attempts a delivery to it
+- **THEN** no request is sent
+- **AND** the attempt has outcome `retryable_error`, `error_code` `dns_error` and an `error_message` that does not contain `hooks.example.com`
+- **AND** the delivery is `retry_scheduled` with `last_error_code` `dns_error`
+
+#### Scenario: Host turns private between attempts
+- **GIVEN** `ALLOW_PRIVATE_DESTINATIONS` is `false` and a `retry_scheduled` delivery whose first attempt got `503` from a public address
+- **AND** the destination host now resolves to `127.0.0.1`
+- **WHEN** the retry is due and the worker attempts it
+- **THEN** no request is sent for attempt `2`
+- **AND** the delivery is `dead_letter` with `dead_letter_reason` `destination_rejected`
+
+#### Scenario: Private destinations allowed in local development
+- **GIVEN** `ALLOW_PRIVATE_DESTINATIONS` is `true` and a destination `http://httpbin:8080/status/200` that resolves to a private address
+- **WHEN** the worker attempts a delivery to it
+- **THEN** the request is sent and the delivery becomes `succeeded`
+
+### Requirement: Attempt results are recorded
+When an attempt finishes the worker SHALL record on the attempt its `outcome`, `finished_at`,
+`duration_ms` (elapsed time of the HTTP exchange, `null` when no request was sent), `http_status`
+(when a response was received), a normalized `error_code` and a short fixed `error_message` for
+failures, and a `response_excerpt` for every received response: the first 2048 bytes of the
+response body decoded as UTF-8 with invalid bytes and NUL characters replaced by U+FFFD, at most
+2048 characters. The worker MUST NOT read more of the response body than needed for the excerpt.
+`error_message` MUST NOT contain the destination URL or any library exception text. Errors are
+classified as follows:
+
+| Result | `error_code` | `outcome` |
+|---|---|---|
+| 2xx | `null` | `success` |
+| 408, 425, 429 or 5xx | `http_<status>` | `retryable_error` |
+| any other status | `http_<status>` | `permanent_error` |
+| timeout | `timeout` | `retryable_error` |
+| connection could not be established (refused, reset, DNS or TLS failure) | `connect_error` | `retryable_error` |
+| other transport error (for example the connection is closed before a response arrives) | `request_error` | `retryable_error` |
+| host cannot be resolved during the send-time URL check | `dns_error` | `retryable_error` |
+| URL rejected at send time | `url_rejected` | `permanent_error` |
+| auth header cannot be decrypted | `auth_header_unreadable` | `permanent_error` |
+
+#### Scenario: Successful attempt recorded
+- **GIVEN** a destination that answers `200` with body `{"ok":true}`
+- **WHEN** the worker attempts a delivery to it
+- **THEN** the attempt has outcome `success`, `http_status` `200`, `response_excerpt` `{"ok":true}`, `error_code` `null`, a `finished_at` and a non-negative `duration_ms`
+
+#### Scenario: Large response body is cut
+- **GIVEN** a destination that answers `200` with a 5 MB body
+- **WHEN** the worker attempts a delivery to it
+- **THEN** the attempt's `response_excerpt` is the first 2048 characters of the body
+
+#### Scenario: Non-UTF-8 response body
+- **GIVEN** a destination that answers `500` with the body bytes `6F 6B 00 FF`
+- **WHEN** the worker attempts a delivery to it
+- **THEN** the attempt's `response_excerpt` is `ok` followed by two U+FFFD characters
+
+#### Scenario: Server error classified as retryable
+- **GIVEN** a destination that answers `503`
+- **WHEN** the worker attempts a delivery to it
+- **THEN** the attempt has outcome `retryable_error`, `http_status` `503` and `error_code` `http_503`
+
+#### Scenario: Client error classified as permanent
+- **GIVEN** a destination that answers `404`
+- **WHEN** the worker attempts a delivery to it
+- **THEN** the attempt has outcome `permanent_error`, `http_status` `404` and `error_code` `http_404`
+
+#### Scenario: Rate limited classified as retryable
+- **GIVEN** a destination that answers `429`
+- **WHEN** the worker attempts a delivery to it
+- **THEN** the attempt has outcome `retryable_error` and `error_code` `http_429`
+
+#### Scenario: Connection refused
+- **GIVEN** a destination whose host refuses connections
+- **WHEN** the worker attempts a delivery to it
+- **THEN** the attempt has outcome `retryable_error`, `error_code` `connect_error`, no `http_status` and no `response_excerpt`
+- **AND** its `error_message` does not contain the destination URL
+
+#### Scenario: Connection closed before a response
+- **GIVEN** a destination that accepts the request and closes the connection without answering
+- **WHEN** the worker attempts a delivery to it
+- **THEN** the attempt has outcome `retryable_error`, an `error_code` of `request_error` or `connect_error`, and no `http_status`
+
+### Requirement: Deliveries finish as succeeded, retry-scheduled or dead-lettered
+After an attempt is recorded the worker SHALL update the delivery, clearing `lease_expires_at` in
+every case:
+
+- a `success` outcome MUST make it `succeeded`, with `completed_at` set and `last_error_code` and
+  `dead_letter_reason` `null`;
+- a `retryable_error` outcome while `attempt_count` is lower than the delivery's `max_attempts`
+  MUST make it `retry_scheduled`, with `completed_at` `null`, `dead_letter_reason` `null`,
+  `last_error_code` equal to the attempt's `error_code` and a `next_attempt_at` in the future;
+- a `retryable_error` outcome when `attempt_count` equals `max_attempts` MUST make it `dead_letter`
+  with `dead_letter_reason` `max_attempts_exhausted`;
+- a `permanent_error` outcome MUST make it `dead_letter` at once, whatever attempts are left, with
+  `dead_letter_reason` `non_retryable_response` when there is an HTTP status and
+  `destination_rejected` for `url_rejected` and `auth_header_unreadable`.
+
+A `dead_letter` delivery MUST have `completed_at` set and `last_error_code` equal to the last
+attempt's `error_code`, and MUST NOT be attempted again. The limit is the delivery's own
+`max_attempts` (the value snapshotted when it was created), not the destination's current value.
+The reason `retries_not_enabled` MUST NOT be given to any delivery any more; deliveries that
+already have it keep it.
+
+#### Scenario: Succeeded
+- **GIVEN** a destination that answers `204`
+- **WHEN** the worker attempts a delivery to it
+- **THEN** the delivery is `succeeded` with `completed_at` set, `lease_expires_at` `null`, `last_error_code` `null` and `dead_letter_reason` `null`
+
+#### Scenario: Permanent failure dead-lettered
+- **GIVEN** a destination with `max_attempts` `5` that answers `400`
+- **WHEN** the worker attempts a delivery to it
+- **THEN** the delivery is `dead_letter` with `attempt_count` `1`, `dead_letter_reason` `non_retryable_response`, `last_error_code` `http_400`, `completed_at` set and `lease_expires_at` `null`
+- **AND** later worker iterations make no further attempt
+
+#### Scenario: Retryable failure is scheduled for retry
+- **GIVEN** a destination with `max_attempts` `5` that answers `500`
+- **WHEN** the worker attempts a delivery to it
+- **THEN** the delivery is `retry_scheduled` with `attempt_count` `1`, `last_error_code` `http_500`, `dead_letter_reason` `null`, `completed_at` `null`, `lease_expires_at` `null` and a `next_attempt_at` in the future
+- **AND** its attempt `1` has outcome `retryable_error`
+
+#### Scenario: Timeout is scheduled for retry
+- **GIVEN** a destination with `timeout_ms` `1000` and `max_attempts` `3` that takes 3 seconds to answer
+- **WHEN** the worker attempts a delivery to it
+- **THEN** the attempt has outcome `retryable_error` and `error_code` `timeout`
+- **AND** the delivery is `retry_scheduled` with `last_error_code` `timeout`
+
+#### Scenario: Retry succeeds
+- **GIVEN** a destination that answers `503` to the first request and `200` to the second
+- **WHEN** the worker attempts a delivery to it, and attempts it again when the retry is due
+- **THEN** the delivery is `succeeded` with `attempt_count` `2`, `last_error_code` `null` and `completed_at` set
+- **AND** its attempts are `1` with outcome `retryable_error` and `2` with outcome `success`
+
+#### Scenario: Attempts exhausted
+- **GIVEN** a destination with `max_attempts` `3` that always answers `503`
+- **WHEN** the worker attempts a delivery to it every time it is due
+- **THEN** exactly three requests are sent
+- **AND** the delivery is `dead_letter` with `attempt_count` `3`, `dead_letter_reason` `max_attempts_exhausted`, `last_error_code` `http_503` and `completed_at` set
+- **AND** later worker iterations make no further attempt
+
+#### Scenario: Single allowed attempt
+- **GIVEN** a destination with `max_attempts` `1` that answers `500`
+- **WHEN** the worker attempts a delivery to it
+- **THEN** the delivery is `dead_letter` with `attempt_count` `1` and `dead_letter_reason` `max_attempts_exhausted`
+
+#### Scenario: Permanent failure during a retry
+- **GIVEN** a destination with `max_attempts` `5` that answers `503` to the first request and `410` to the second
+- **WHEN** the worker attempts a delivery to it, and attempts it again when the retry is due
+- **THEN** the delivery is `dead_letter` with `attempt_count` `2`, `dead_letter_reason` `non_retryable_response` and `last_error_code` `http_410`
+
+#### Scenario: Snapshot of max attempts decides
+- **GIVEN** a delivery created while its destination had `max_attempts` `2`, and the destination is then updated to `max_attempts` `10` and always answers `500`
+- **WHEN** the worker attempts the delivery every time it is due
+- **THEN** exactly two requests are sent and the delivery is `dead_letter` with `dead_letter_reason` `max_attempts_exhausted`
+
+#### Scenario: Unreadable auth header
+- **GIVEN** a destination whose stored auth header was encrypted with a different `SECRETS_ENCRYPTION_KEY`
+- **WHEN** the worker attempts a delivery to it
+- **THEN** no request is sent
+- **AND** the attempt has outcome `permanent_error` and `error_code` `auth_header_unreadable`
+- **AND** the delivery is `dead_letter` with `dead_letter_reason` `destination_rejected`
+
+### Requirement: A worker that lost its claim cannot overwrite the delivery
+The worker SHALL update a delivery with an attempt's result only if the delivery is still
+`processing` with the same `attempt_count` as when it was claimed. If the delivery has changed in
+the meantime (its lease expired and it was recovered, or claimed again), the worker MUST leave the
+delivery as it is, including its status, `attempt_count`, `next_attempt_at` and
+`dead_letter_reason`, and log the event without secrets. It MUST still record the result on its own
+attempt, replacing an `abandoned` mark if recovery had set one; it MUST NOT change any other
+attempt.
+
+#### Scenario: Stale finish discarded
+- **GIVEN** a worker claimed delivery `L` as attempt `1`
+- **AND** before it finishes, `L`'s `attempt_count` becomes `2` (another claim took it over)
+- **WHEN** the first worker finishes with a `200` response
+- **THEN** `L`'s status and `attempt_count` are unchanged by that finish
+- **AND** attempt `1` is recorded with outcome `success`
+
+#### Scenario: Late result after the lease was recovered
+- **GIVEN** a worker claimed delivery `L` as attempt `1` and stalled past its lease
+- **AND** recovery marked attempt `1` `abandoned` and `L` was claimed again as attempt `2`, still in flight
+- **WHEN** the first worker finishes with a `200` response
+- **THEN** `L` is still `processing` with `attempt_count` `2` and the same `lease_expires_at`
+- **AND** attempt `1` has outcome `success` and `http_status` `200`
+- **AND** attempt `2` is still `in_progress`
+
+#### Scenario: Late failure cannot reschedule or dead-letter
+- **GIVEN** delivery `L` was recovered from an expired lease and then `succeeded` on attempt `2`
+- **WHEN** the worker that held attempt `1` finishes late with a `500` response
+- **THEN** `L` is still `succeeded` with `last_error_code` `null`
+
+## ADDED Requirements
+
+### Requirement: Retryable failures are retried with exponential backoff
+When a delivery becomes `retry_scheduled` the worker SHALL set `next_attempt_at` to the time the
+result was recorded plus a delay. With `n` the number of the attempt that just failed, the base
+delay is `min(RETRY_MAX_DELAY_SECONDS, RETRY_BASE_DELAY_SECONDS × 2^(n−1))` and the delay MUST be
+at least the base delay and at most 1.2 times the base delay (random jitter, so that deliveries
+that failed together do not all retry at the same instant). The delivery MUST NOT be attempted
+before `next_attempt_at`. A retry MUST be sent like a first attempt (same body, same
+`Idempotency-Key`) with `X-Webhook-Observatory-Attempt` equal to the new attempt number.
+
+#### Scenario: First retry delay
+- **GIVEN** `RETRY_BASE_DELAY_SECONDS` is `5`, `RETRY_MAX_DELAY_SECONDS` is `900` and a destination with `max_attempts` `5` that answers `503`
+- **WHEN** the worker attempts a delivery to it for the first time
+- **THEN** the delivery's `next_attempt_at` is between 5 and 6 seconds after the attempt's `finished_at`
+
+#### Scenario: Delay doubles with each failed attempt
+- **GIVEN** `RETRY_BASE_DELAY_SECONDS` is `5` and a delivery with `max_attempts` `5` whose attempts `1` and `2` failed with `503`
+- **WHEN** attempt `3` also fails with `503`
+- **THEN** the delivery's `next_attempt_at` is between 20 and 24 seconds after attempt `3`'s `finished_at`
+
+#### Scenario: Delay is capped
+- **GIVEN** `RETRY_BASE_DELAY_SECONDS` is `5`, `RETRY_MAX_DELAY_SECONDS` is `30` and a delivery with `max_attempts` `10`
+- **WHEN** attempt `6` fails with `503`
+- **THEN** the delivery's `next_attempt_at` is between 30 and 36 seconds after attempt `6`'s `finished_at`
+
+#### Scenario: Retries are spread out
+- **GIVEN** `RETRY_BASE_DELAY_SECONDS` is `5`
+- **WHEN** the retry delay is computed 1000 times for a failed attempt `1`
+- **THEN** every delay is between 5 and 6 seconds and they are not all equal
+
+#### Scenario: Retry carries the same idempotency key
+- **GIVEN** a delivery `L` whose first attempt failed with `503` and whose retry is due
+- **WHEN** the worker attempts it again
+- **THEN** the destination receives the same body as in the first attempt, `Idempotency-Key` equal to `L`'s id and `X-Webhook-Observatory-Attempt: 2`
+
+#### Scenario: Retry log lines carry no secrets
+- **GIVEN** log capture at `DEBUG` level and a destination `https://hooks.example.com/t/url-token-777` with auth header value `dest-secret-123` that always answers `503`
+- **AND** an event with body `body-marker-555`
+- **WHEN** the worker attempts its delivery until it is dead-lettered
+- **THEN** no captured log record contains `dest-secret-123`, `url-token-777` or `body-marker-555`
+
+### Requirement: Retry-After postpones the next attempt
+The worker SHALL honour a valid `Retry-After` header on a response classified as `retryable_error`,
+given either as a non-negative integer number of seconds or as an HTTP-date: the larger of the
+requested wait and the exponential base delay MUST be used as the base delay, so that the next
+attempt is never earlier than the destination asked. The requested wait MUST be capped at
+`RETRY_MAX_DELAY_SECONDS`, so a destination cannot postpone a delivery indefinitely. An invalid
+value, or an HTTP-date in the past, MUST be ignored. `Retry-After` MUST NOT change the outcome of
+an attempt: it never makes a permanent failure retryable and never adds attempts beyond
+`max_attempts`.
+
+#### Scenario: Rate limited with Retry-After in seconds
+- **GIVEN** `RETRY_BASE_DELAY_SECONDS` is `5`, `RETRY_MAX_DELAY_SECONDS` is `900` and a destination with `max_attempts` `5` that answers `429` with `Retry-After: 120`
+- **WHEN** the worker attempts a delivery to it
+- **THEN** the delivery is `retry_scheduled` with `next_attempt_at` between 120 and 144 seconds after the attempt's `finished_at`
+- **AND** no request is sent for it during the following 120 seconds
+
+#### Scenario: Retry-After as an HTTP-date
+- **GIVEN** a destination that answers `503` with a `Retry-After` HTTP-date 60 seconds in the future
+- **WHEN** the worker attempts a delivery to it
+- **THEN** the delivery's `next_attempt_at` is not earlier than about 60 seconds after the attempt's `finished_at`
+
+#### Scenario: Retry-After shorter than the backoff
+- **GIVEN** `RETRY_BASE_DELAY_SECONDS` is `5` and a delivery whose attempt `3` fails with `429` and `Retry-After: 2`
+- **WHEN** the result is recorded
+- **THEN** the delivery's `next_attempt_at` is between 20 and 24 seconds after attempt `3`'s `finished_at`
+
+#### Scenario: Retry-After beyond the cap
+- **GIVEN** `RETRY_MAX_DELAY_SECONDS` is `900` and a destination that answers `429` with `Retry-After: 86400`
+- **WHEN** the worker attempts a delivery to it
+- **THEN** the delivery's `next_attempt_at` is between 900 and 1080 seconds after the attempt's `finished_at`
+
+#### Scenario: Invalid Retry-After ignored
+- **GIVEN** `RETRY_BASE_DELAY_SECONDS` is `5` and a destination that answers `503` with `Retry-After` equal to `soon`, `-5`, `1.5` or a date in the past
+- **WHEN** the worker attempts a delivery to it for the first time
+- **THEN** the delivery's `next_attempt_at` is between 5 and 6 seconds after the attempt's `finished_at`
+
+#### Scenario: Retry-After on a permanent failure
+- **GIVEN** a destination with `max_attempts` `5` that answers `400` with `Retry-After: 10`
+- **WHEN** the worker attempts a delivery to it
+- **THEN** the delivery is `dead_letter` with `dead_letter_reason` `non_retryable_response`
+
+#### Scenario: Retry-After on the last attempt
+- **GIVEN** a destination with `max_attempts` `1` that answers `429` with `Retry-After: 10`
+- **WHEN** the worker attempts a delivery to it
+- **THEN** the delivery is `dead_letter` with `dead_letter_reason` `max_attempts_exhausted`
+
+### Requirement: Expired leases are recovered
+On every iteration the worker SHALL recover each delivery that is `processing` with a
+`lease_expires_at` in the past, whatever the status of its destination. Recovery MUST mark the
+delivery's `in_progress` attempt `abandoned` with a `finished_at`, `error_code` `lease_expired`, a
+fixed `error_message`, and no `http_status`, `response_excerpt` or `duration_ms`. The abandoned
+attempt counts towards `max_attempts`, because the destination may have received the request. If
+the delivery's `attempt_count` is lower than its `max_attempts` it MUST become `retry_scheduled`,
+due immediately, with `lease_expires_at` `null` and `last_error_code` `lease_expired`, so that it
+is attempted again; otherwise it MUST become `dead_letter` with `dead_letter_reason`
+`max_attempts_exhausted`, `last_error_code` `lease_expired` and `completed_at` set, and no further
+request is sent. A delivery whose lease has not expired MUST NOT be touched. A delivery MUST be
+recovered once, even when several workers run at the same time.
+
+#### Scenario: Worker killed during the HTTP call
+- **GIVEN** a delivery `L` with `max_attempts` `5` that was claimed as attempt `1` by a worker that was killed before recording a result
+- **AND** `L`'s `lease_expires_at` has passed
+- **WHEN** another worker runs an iteration against a destination that answers `200`
+- **THEN** attempt `1` has outcome `abandoned`, `error_code` `lease_expired`, a `finished_at` and no `http_status`
+- **AND** the destination receives a request with `X-Webhook-Observatory-Attempt: 2` and `Idempotency-Key` equal to `L`'s id
+- **AND** `L` is `succeeded` with `attempt_count` `2`
+
+#### Scenario: Lease not yet expired
+- **GIVEN** a `processing` delivery whose `lease_expires_at` is 30 seconds in the future
+- **WHEN** a worker runs an iteration
+- **THEN** the delivery is still `processing` with the same `attempt_count` and its attempt is still `in_progress`
+
+#### Scenario: Lease expired on the last allowed attempt
+- **GIVEN** a `processing` delivery with `attempt_count` `3` and `max_attempts` `3` whose `lease_expires_at` has passed
+- **WHEN** a worker runs an iteration
+- **THEN** no request is sent
+- **AND** attempt `3` has outcome `abandoned`
+- **AND** the delivery is `dead_letter` with `dead_letter_reason` `max_attempts_exhausted`, `last_error_code` `lease_expired`, `completed_at` set and `lease_expires_at` `null`
+
+#### Scenario: Expired lease of a disabled destination
+- **GIVEN** a `processing` delivery with `attempt_count` `1` and `max_attempts` `5` whose `lease_expires_at` has passed, and its destination is `disabled`
+- **WHEN** a worker runs an iteration
+- **THEN** attempt `1` has outcome `abandoned` and no request is sent
+- **AND** the delivery is `retry_scheduled` with `attempt_count` `1` and `lease_expires_at` `null`
+
+#### Scenario: Two workers recover at once
+- **GIVEN** 10 `processing` deliveries with `max_attempts` `5` whose leases have expired
+- **WHEN** 3 workers run an iteration concurrently against a destination that answers `200`
+- **THEN** every delivery has exactly two attempts, the first `abandoned` and the second `success`
+- **AND** the destination receives exactly 10 requests

@@ -2,6 +2,8 @@
 
 import asyncio
 import time
+from dataclasses import replace
+from datetime import UTC, datetime
 
 import httpx
 from cryptography.fernet import InvalidToken
@@ -9,6 +11,7 @@ from cryptography.fernet import InvalidToken
 from app import __version__
 from app.config import Settings
 from app.crypto import decrypt_secret
+from app.deliveries.models import AttemptOutcome
 from app.url_safety import UrlRejected, validate_destination_url
 from app.worker.claim import Job
 from app.worker.results import (
@@ -18,6 +21,7 @@ from app.worker.results import (
     result_from_exception,
     result_from_status,
 )
+from app.worker.retry import parse_retry_after
 
 USER_AGENT = f"WebhookObservatory/{__version__}"
 _MAX_CONNECT_SECONDS = 5.0
@@ -92,9 +96,13 @@ async def send(client: httpx.AsyncClient, job: Job, settings: Settings) -> Attem
                 if len(excerpt) >= EXCERPT_MAX_BYTES:
                     break
             status = response.status_code
+            retry_after = response.headers.get("retry-after")
     except (httpx.RequestError, TimeoutError) as exc:
         return result_from_exception(exc, _elapsed_ms(started))
-    return result_from_status(status, make_excerpt(bytes(excerpt)), _elapsed_ms(started))
+    result = result_from_status(status, make_excerpt(bytes(excerpt)), _elapsed_ms(started))
+    if result.outcome != AttemptOutcome.RETRYABLE_ERROR:
+        return result
+    return replace(result, retry_after=parse_retry_after(retry_after, datetime.now(UTC)))
 
 
 def _elapsed_ms(started: float) -> int:

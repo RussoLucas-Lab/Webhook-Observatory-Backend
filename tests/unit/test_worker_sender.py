@@ -1,6 +1,8 @@
 import asyncio
 import time
 from collections.abc import AsyncIterator, Iterator
+from datetime import UTC, datetime, timedelta
+from email.utils import format_datetime
 from ipaddress import IPv4Address, IPv6Address, ip_address
 from uuid import uuid4
 
@@ -13,6 +15,7 @@ from app import url_safety
 from app.config import Settings
 from app.crypto import encrypt_secret
 from app.deliveries.models import AttemptOutcome
+from app.url_safety import UrlRejected
 from app.worker.claim import Job
 from app.worker.sender import USER_AGENT, build_client, send
 
@@ -51,6 +54,7 @@ def make_job(**changes: object) -> Job:
         "delivery_id": uuid4(),
         "event_id": uuid4(),
         "attempt_number": 1,
+        "max_attempts": 5,
         "body": b'{ "b":1,  "a" :2 }',
         "content_type": "application/json",
         "url": URL,
@@ -273,7 +277,68 @@ async def test_dripping_body_is_bounded_by_the_total_deadline(
     assert result.error_code == "timeout"
 
 
+# Retry-After
+
+
+@pytest.mark.parametrize(
+    ("status", "header", "expected"),
+    [
+        (429, "120", 120),
+        (503, "soon", None),
+        (503, None, None),
+        # A permanent failure is not postponed: the header is not even read.
+        (400, "10", None),
+        (200, "10", None),
+    ],
+)
+async def test_retry_after(
+    client: httpx.AsyncClient,
+    settings: Settings,
+    status: int,
+    header: str | None,
+    expected: float | None,
+) -> None:
+    headers = {} if header is None else {"Retry-After": header}
+    with respx.mock:
+        respx.post(URL).respond(status, headers=headers)
+
+        result = await send(client, make_job(), settings)
+
+    assert result.retry_after == expected
+
+
+async def test_retry_after_as_an_http_date(client: httpx.AsyncClient, settings: Settings) -> None:
+    later = format_datetime(datetime.now(UTC) + timedelta(seconds=60), usegmt=True)
+    with respx.mock:
+        respx.post(URL).respond(503, headers={"Retry-After": later})
+
+        result = await send(client, make_job(), settings)
+
+    # An HTTP-date has whole seconds.
+    assert result.retry_after == pytest.approx(60, abs=2)
+
+
 # URL validation at send time
+
+
+async def test_unresolvable_host_sends_nothing_and_is_retryable(
+    client: httpx.AsyncClient, settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def fail(host: str, port: int) -> list[IPv4Address | IPv6Address]:
+        raise UrlRejected("host_not_resolvable")
+
+    monkeypatch.setattr(url_safety, "resolve_host", fail)
+    with respx.mock(assert_all_called=False) as router:
+        route = router.post(URL).respond(200)
+
+        result = await send(client, make_job(), settings)
+
+    assert route.call_count == 0
+    assert result.outcome == AttemptOutcome.RETRYABLE_ERROR
+    assert result.error_code == "dns_error"
+    assert result.error_message is not None
+    assert "hooks.example.com" not in result.error_message
+    assert result.duration_ms is None
 
 
 async def test_url_now_private_sends_nothing(

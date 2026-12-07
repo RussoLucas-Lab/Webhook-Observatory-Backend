@@ -22,7 +22,7 @@ Fields:
 | `status`, `http_status`, `duration_ms`, `error_code` | when relevant |
 
 Useful log events: `ingest.accepted`, `ingest.rejected` (reason), `delivery.claimed`,
-`delivery.attempt.finished`, `delivery.dead_lettered`, `delivery.lease_lost`, `worker.started`, `worker.stopping`.
+`delivery.attempt.finished`, `delivery.dead_lettered`, `delivery.retry_scheduled`, `delivery.lease_expired`, `delivery.lease_lost`, `worker.started`, `worker.stopping`.
 
 Never log payloads or secrets (see security.md).
 

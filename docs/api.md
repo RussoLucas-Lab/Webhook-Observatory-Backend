@@ -165,7 +165,7 @@ was none) plus `X-Content-Type-Options: nosniff`, `Content-Disposition: attachme
 | GET | `/deliveries` | filters: `event_id`, `destination_id`, `status`, `limit`, `cursor` |
 | GET | `/deliveries/{delivery_id}` | |
 | GET | `/deliveries/{delivery_id}/attempts` | `{ "items": [...] }` ordered by `attempt_number`; not paginated |
-| POST | `/deliveries/{delivery_id}/cancel` | only `pending` / `retry_scheduled`; else `409` (arrives with `add-retries-and-dead-letter`) |
+| POST | `/deliveries/{delivery_id}/cancel` | `200` + delivery; only `pending` / `retry_scheduled` (already `cancelled` → `200`, unchanged); else `409` |
 
 The filters combine with AND. A filter id that matches nothing gives an empty page; a malformed
 UUID or a `status` that is not one of the six delivery statuses is `422` with `errors[].loc` equal
@@ -193,7 +193,7 @@ most `max_attempts` (10) attempts.
   "type": "about:blank",
   "title": "Conflict",
   "status": 409,
-  "detail": "Delivery is already succeeded and cannot be cancelled.",
+  "detail": "Delivery is succeeded and cannot be cancelled.",
   "instance": "/api/v1/deliveries/3f6c…/cancel"
 }
 ```

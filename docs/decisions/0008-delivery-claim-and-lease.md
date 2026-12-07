@@ -48,3 +48,5 @@ Option 4.
 - At-least-once (ADR-0002): a crash between sending and TX2 may cause a repeat send after reclaim;
   destinations deduplicate with the `Idempotency-Key` header.
 - Two extra short transactions per attempt; negligible next to the HTTP call.
+- Amended by [ADR-0009](0009-retry-scheduling-and-lease-recovery.md): recovery is a separate
+  statement rather than an `OR` branch, and TX2 locks the delivery before the attempt.

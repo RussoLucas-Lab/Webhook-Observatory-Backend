@@ -48,6 +48,11 @@ class Settings(BaseSettings):
     worker_batch_size: int = Field(default=10, ge=1, le=100)
     # Longer than the longest attempt: 3 s DNS check + 30 s maximum timeout + margin.
     lease_seconds: int = Field(default=60, ge=45)
+    # Wait before the first retry; it doubles with each further failed attempt.
+    retry_base_delay_seconds: float = Field(default=5.0, gt=0)
+    # Cap of that wait, and of what a destination's `Retry-After` can ask for. `validate_default`:
+    # a base above the default cap must be refused too.
+    retry_max_delay_seconds: float = Field(default=900.0, le=86_400, validate_default=True)
     # Fernet key for secrets the app must read back, such as destination auth headers (ADR-0005).
     secrets_encryption_key: SecretStr
     # Local development only: lets destinations point at private hosts such as `httpbin`.
@@ -88,6 +93,15 @@ class Settings(BaseSettings):
     def _no_private_destinations_in_production(cls, value: bool, info: ValidationInfo) -> bool:
         if value and info.data.get("app_env") == "production":
             raise ValueError("must not be true when APP_ENV is production")
+        return value
+
+    # Relies on `retry_base_delay_seconds` being declared (and so validated) before this field.
+    @field_validator("retry_max_delay_seconds")
+    @classmethod
+    def _require_max_not_below_base(cls, value: float, info: ValidationInfo) -> float:
+        base = info.data.get("retry_base_delay_seconds")
+        if base is not None and value < base:
+            raise ValueError("must be at least RETRY_BASE_DELAY_SECONDS")
         return value
 
     @field_validator("allowed_destination_ports", mode="before")

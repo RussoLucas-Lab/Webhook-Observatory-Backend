@@ -302,3 +302,63 @@ def test_custom_worker_settings(monkeypatch: pytest.MonkeyPatch) -> None:
 
     assert settings.worker_batch_size == 25
     assert settings.lease_seconds == 90
+
+
+def test_retry_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DATABASE_URL", VALID_URL)
+
+    settings = get_settings()
+
+    assert settings.retry_base_delay_seconds == 5
+    assert settings.retry_max_delay_seconds == 900
+
+
+def test_custom_retry_settings(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DATABASE_URL", VALID_URL)
+    monkeypatch.setenv("RETRY_BASE_DELAY_SECONDS", "0.5")
+    monkeypatch.setenv("RETRY_MAX_DELAY_SECONDS", "60")
+
+    settings = get_settings()
+
+    assert settings.retry_base_delay_seconds == 0.5
+    assert settings.retry_max_delay_seconds == 60
+
+
+@pytest.mark.parametrize("value", ["0", "-1", "fast"])
+def test_invalid_retry_base_delay_is_rejected(monkeypatch: pytest.MonkeyPatch, value: str) -> None:
+    monkeypatch.setenv("DATABASE_URL", VALID_URL)
+    monkeypatch.setenv("RETRY_BASE_DELAY_SECONDS", value)
+
+    with pytest.raises(ConfigError, match="RETRY_BASE_DELAY_SECONDS"):
+        get_settings()
+
+
+@pytest.mark.parametrize(
+    ("base", "maximum"),
+    [
+        ("30", "10"),
+        ("5", "100000"),
+        # Above the default maximum, which is not given.
+        ("1000", None),
+    ],
+)
+def test_invalid_retry_max_delay_is_rejected(
+    monkeypatch: pytest.MonkeyPatch, base: str, maximum: str | None
+) -> None:
+    monkeypatch.setenv("DATABASE_URL", VALID_URL)
+    monkeypatch.setenv("RETRY_BASE_DELAY_SECONDS", base)
+    if maximum is not None:
+        monkeypatch.setenv("RETRY_MAX_DELAY_SECONDS", maximum)
+
+    with pytest.raises(ConfigError, match="RETRY_MAX_DELAY_SECONDS"):
+        get_settings()
+
+
+def test_example_env_file_retry_values(monkeypatch: pytest.MonkeyPatch) -> None:
+    shutil.copy(ENV_EXAMPLE, ".env")
+    monkeypatch.delenv("SECRETS_ENCRYPTION_KEY")
+
+    settings = get_settings()
+
+    assert settings.retry_base_delay_seconds == 5
+    assert settings.retry_max_delay_seconds == 900

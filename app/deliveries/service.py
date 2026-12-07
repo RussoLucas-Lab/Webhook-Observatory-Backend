@@ -1,13 +1,42 @@
-"""Read operations on deliveries and their attempts. Writing is the worker's and ingest's job."""
+"""Deliveries and their attempts: reads, and cancel. Other writes are the worker's and ingest's."""
 
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.deliveries.models import Delivery, DeliveryAttempt
+from app.deliveries.models import Delivery, DeliveryAttempt, DeliveryStatus
 from app.deliveries.schemas import AttemptRead, DeliveryFilters, DeliveryRead
 from app.pagination import Cursor, Page, PageParams, build_page, paginate
+
+_CANCELLABLE = (DeliveryStatus.PENDING, DeliveryStatus.RETRY_SCHEDULED)
+
+
+class NotCancellable(Exception):
+    """The delivery is in flight or already finished."""
+
+    def __init__(self, status: DeliveryStatus) -> None:
+        super().__init__(status)
+        self.status = status
+
+
+async def cancel(session: AsyncSession, delivery_id: UUID) -> DeliveryRead | None:
+    """`None` for an unknown delivery. Cancelling a cancelled delivery changes nothing."""
+    # The row lock settles the race with a claim: if the worker has it, we wait for its commit
+    # and then see `processing`; if we have it, the worker's SKIP LOCKED passes it by.
+    delivery = await session.get(Delivery, delivery_id, with_for_update=True)
+    if delivery is None:
+        return None
+    if delivery.status in _CANCELLABLE:
+        delivery.status = DeliveryStatus.CANCELLED
+        delivery.completed_at = func.now()
+        delivery.updated_at = func.now()
+        await session.commit()
+        # Load the timestamps the database just assigned.
+        await session.refresh(delivery)
+    elif delivery.status != DeliveryStatus.CANCELLED:
+        raise NotCancellable(delivery.status)
+    return DeliveryRead.model_validate(delivery)
 
 
 async def list_page(

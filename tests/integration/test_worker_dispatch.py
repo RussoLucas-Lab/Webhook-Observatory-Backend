@@ -2,7 +2,7 @@
 
 import asyncio
 import logging
-from collections.abc import Awaitable, Callable
+from ipaddress import ip_address
 from typing import Any
 from uuid import UUID
 
@@ -15,6 +15,7 @@ from httpx import AsyncClient
 from sqlalchemy import text
 from sqlalchemy.exc import OperationalError
 
+from app import url_safety
 from app.config import Settings
 from app.worker import __main__ as worker_main
 from app.worker.__main__ import run
@@ -25,11 +26,14 @@ from tests.integration.delivery_helpers import (
     create_destination,
     create_endpoint,
     create_project,
+    execute,
     fetch,
     ingest,
     link,
+    make_due,
     setup_route,
 )
+from tests.integration.worker_helpers import drain, run_worker
 
 pytestmark = pytest.mark.usefixtures("fake_dns")
 
@@ -41,35 +45,9 @@ def worker_settings(settings: Settings) -> Settings:
     )
 
 
-async def unfinished(app: FastAPI) -> int:
-    [row] = await fetch(
-        app, "SELECT count(*) AS n FROM deliveries WHERE status IN ('pending', 'processing')"
-    )
-    return int(row["n"])
-
-
-async def run_worker(
-    settings: Settings,
-    done: Callable[[], Awaitable[bool]],
-    deadline: float = 10,
-) -> None:
-    """Run the worker loop in-process until `done()` is true, then stop it like a signal would."""
-    stop = asyncio.Event()
-    task = asyncio.create_task(run(settings, stop))
-    try:
-        async with asyncio.timeout(deadline):
-            while not await done():  # noqa: ASYNC110  (polling the database)
-                await asyncio.sleep(0.02)
-    finally:
-        stop.set()
-        await asyncio.wait_for(task, timeout=15)
-
-
-async def drain(app: FastAPI, settings: Settings, deadline: float = 10) -> None:
-    async def done() -> bool:
-        return await unfinished(app) == 0
-
-    await run_worker(settings, done, deadline)
+@pytest.fixture
+def fast_retries(worker_settings: Settings) -> Settings:
+    return worker_settings.model_copy(update={"retry_base_delay_seconds": 0.05})
 
 
 async def only_delivery(app: FastAPI) -> dict[str, Any]:
@@ -150,7 +128,7 @@ async def test_permanent_failures_are_dead_lettered(
 
 
 @pytest.mark.parametrize("status", [500, 429])
-async def test_retryable_failures_are_dead_lettered_without_retry(
+async def test_retryable_failures_are_scheduled_for_retry(
     app: FastAPI,
     client: AsyncClient,
     admin_client: AsyncClient,
@@ -163,17 +141,185 @@ async def test_retryable_failures_are_dead_lettered_without_retry(
     with respx.mock:
         route = respx.post(DESTINATION_URL).respond(status)
         await drain(app, worker_settings)
-        # Later iterations must not try again.
+        # Later iterations must not try again before `next_attempt_at` (5 s away).
         await run_worker(worker_settings, _always_done)
 
     delivery = await only_delivery(app)
     assert route.call_count == 1
-    assert delivery["status"] == "dead_letter"
-    assert delivery["dead_letter_reason"] == "retries_not_enabled"
+    assert delivery["status"] == "retry_scheduled"
     assert delivery["attempt_count"] == 1
-    assert delivery["max_attempts"] == 5
     assert delivery["last_error_code"] == f"http_{status}"
+    assert delivery["dead_letter_reason"] is None
+    assert delivery["completed_at"] is None
+    assert delivery["lease_expires_at"] is None
+    assert delivery["next_attempt_at"] > delivery["updated_at"]
     assert (await only_attempt(app, delivery["id"]))["outcome"] == "retryable_error"
+
+
+async def settle(app: FastAPI, settings: Settings) -> None:
+    """Run the worker until every delivery reaches a terminal state."""
+
+    async def done() -> bool:
+        return not await fetch(app, "SELECT id FROM deliveries WHERE completed_at IS NULL")
+
+    await run_worker(settings, done)
+
+
+async def test_retry_succeeds_with_the_same_request(
+    app: FastAPI, client: AsyncClient, admin_client: AsyncClient, fast_retries: Settings
+) -> None:
+    endpoint, _ = await setup_route(admin_client)
+    await ingest(client, endpoint, b'{"event":1}')
+
+    with respx.mock:
+        route = respx.post(DESTINATION_URL).mock(
+            side_effect=[httpx.Response(503), httpx.Response(200)]
+        )
+        await settle(app, fast_retries)
+
+    delivery = await only_delivery(app)
+    assert (delivery["status"], delivery["attempt_count"]) == ("succeeded", 2)
+    assert delivery["last_error_code"] is None
+    first, second = (call.request for call in route.calls)
+    assert first.content == second.content == b'{"event":1}'
+    assert second.headers["idempotency-key"] == first.headers["idempotency-key"]
+    assert second.headers["idempotency-key"] == str(delivery["id"])
+    assert second.headers["x-webhook-observatory-attempt"] == "2"
+    outcomes = [attempt["outcome"] for attempt in await attempts_of(app, delivery["id"])]
+    assert outcomes == ["retryable_error", "success"]
+
+
+@pytest.mark.parametrize("max_attempts", [1, 3])
+async def test_attempts_are_exhausted(
+    app: FastAPI,
+    client: AsyncClient,
+    admin_client: AsyncClient,
+    fast_retries: Settings,
+    max_attempts: int,
+) -> None:
+    endpoint, _ = await setup_route(admin_client, max_attempts=max_attempts)
+    await ingest(client, endpoint)
+
+    with respx.mock:
+        route = respx.post(DESTINATION_URL).respond(503)
+        await settle(app, fast_retries)
+        await run_worker(fast_retries, _always_done)
+
+    delivery = await only_delivery(app)
+    assert route.call_count == max_attempts
+    assert delivery["status"] == "dead_letter"
+    assert delivery["attempt_count"] == max_attempts
+    assert delivery["dead_letter_reason"] == "max_attempts_exhausted"
+    assert delivery["last_error_code"] == "http_503"
+
+
+async def test_permanent_failure_during_a_retry(
+    app: FastAPI, client: AsyncClient, admin_client: AsyncClient, fast_retries: Settings
+) -> None:
+    endpoint, _ = await setup_route(admin_client, max_attempts=5)
+    await ingest(client, endpoint)
+
+    with respx.mock:
+        respx.post(DESTINATION_URL).mock(side_effect=[httpx.Response(503), httpx.Response(410)])
+        await settle(app, fast_retries)
+
+    delivery = await only_delivery(app)
+    assert (delivery["status"], delivery["attempt_count"]) == ("dead_letter", 2)
+    assert delivery["dead_letter_reason"] == "non_retryable_response"
+    assert delivery["last_error_code"] == "http_410"
+
+
+async def test_the_delivery_keeps_its_own_max_attempts(
+    app: FastAPI, client: AsyncClient, admin_client: AsyncClient, fast_retries: Settings
+) -> None:
+    endpoint, [destination] = await setup_route(admin_client, max_attempts=2)
+    await ingest(client, endpoint)
+    patched = await admin_client.patch(
+        f"{API}/destinations/{destination['id']}", json={"max_attempts": 10}
+    )
+    assert patched.status_code == 200
+
+    with respx.mock:
+        route = respx.post(DESTINATION_URL).respond(500)
+        await settle(app, fast_retries)
+
+    assert route.call_count == 2
+    assert (await only_delivery(app))["dead_letter_reason"] == "max_attempts_exhausted"
+
+
+async def resolve_to_loopback(host: str, port: int) -> list[Any]:
+    return [ip_address("127.0.0.1")]
+
+
+async def test_host_turns_private_between_attempts(
+    app: FastAPI,
+    client: AsyncClient,
+    admin_client: AsyncClient,
+    worker_settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    endpoint, _ = await setup_route(admin_client)
+    await ingest(client, endpoint)
+
+    with respx.mock(assert_all_called=False) as router:
+        route = router.post(DESTINATION_URL).respond(503)
+        await drain(app, worker_settings)
+        monkeypatch.setattr(url_safety, "resolve_host", resolve_to_loopback)
+        await make_due(app)
+        await settle(app, worker_settings)
+
+    delivery = await only_delivery(app)
+    assert route.call_count == 1
+    assert (delivery["status"], delivery["attempt_count"]) == ("dead_letter", 2)
+    assert delivery["dead_letter_reason"] == "destination_rejected"
+
+
+async def test_unresolvable_host_is_scheduled_for_retry(
+    app: FastAPI, client: AsyncClient, admin_client: AsyncClient, worker_settings: Settings
+) -> None:
+    endpoint, _ = await setup_route(admin_client, max_attempts=3)
+    await ingest(client, endpoint)
+    await execute(app, "UPDATE destinations SET url = 'https://gone.example.com/x'")
+
+    with respx.mock(assert_all_called=False) as router:
+        route = router.route().respond(200)
+        await drain(app, worker_settings)
+
+    delivery = await only_delivery(app)
+    attempt = await only_attempt(app, delivery["id"])
+    assert route.call_count == 0
+    assert delivery["status"] == "retry_scheduled"
+    assert delivery["last_error_code"] == "dns_error"
+    assert attempt["outcome"] == "retryable_error"
+    assert "gone.example.com" not in attempt["error_message"]
+
+
+async def test_retried_delivery_logs_hold_no_secrets(
+    app: FastAPI,
+    client: AsyncClient,
+    admin_client: AsyncClient,
+    fast_retries: Settings,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    url = "https://hooks.example.com/t/url-token-777"
+    endpoint, _ = await setup_route(
+        admin_client,
+        url=url,
+        max_attempts=2,
+        auth_header={"name": "X-Hook-Key", "value": "dest-secret-123"},
+    )
+    await ingest(client, endpoint, b"body-marker-555")
+    caplog.set_level(logging.DEBUG)
+
+    with respx.mock:
+        respx.post(url).respond(503, headers={"Retry-After": "retry-marker-888"})
+        await settle(app, fast_retries)
+
+    assert "delivery.retry_scheduled" in caplog.text
+    assert "delivery.dead_lettered" in caplog.text
+    assert "max_attempts_exhausted" in caplog.text
+    for secret in ("dest-secret-123", "url-token-777", "body-marker-555", "retry-marker-888"):
+        assert secret not in caplog.text
 
 
 async def _always_done() -> bool:
@@ -197,6 +343,7 @@ async def test_timeout(
 
     delivery = await only_delivery(app)
     attempt = await only_attempt(app, delivery["id"])
+    assert delivery["status"] == "retry_scheduled"
     assert delivery["last_error_code"] == "timeout"
     assert attempt["outcome"] == "retryable_error"
     assert attempt["http_status"] is None
@@ -359,6 +506,12 @@ async def test_claim_failure_is_survived(
 ) -> None:
     endpoint, _ = await setup_route(admin_client)
     await ingest(client, endpoint)
+    await ingest(client, endpoint)
+    await execute(
+        app,
+        "UPDATE deliveries SET status = 'retry_scheduled' "
+        "WHERE id = (SELECT id FROM deliveries LIMIT 1)",
+    )
     real_claim = worker_main.claim_batch
     failures = [OperationalError("SELECT 1", None, Exception("database is down"))]
 
@@ -376,7 +529,8 @@ async def test_claim_failure_is_survived(
 
     assert "worker.claim_failed" in caplog.text
     assert "database is down" not in caplog.text
-    assert (await only_delivery(app))["status"] == "succeeded"
+    rows = await fetch(app, "SELECT status FROM deliveries")
+    assert [row["status"] for row in rows] == ["succeeded", "succeeded"]
 
 
 async def test_logs_hold_no_secrets(
@@ -413,6 +567,6 @@ async def test_logs_hold_no_secrets(
         await drain(app, worker_settings)
 
     assert "delivery.succeeded" in caplog.text
-    assert "delivery.dead_lettered" in caplog.text
+    assert "delivery.retry_scheduled" in caplog.text
     for secret in ("dest-secret-123", "url-token-777", "body-marker-555", "broken"):
         assert secret not in caplog.text
