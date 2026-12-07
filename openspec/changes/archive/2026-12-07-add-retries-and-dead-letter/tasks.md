@@ -57,7 +57,7 @@
 - [x] 9.1 Worker killed during the HTTP call: `tests/integration/test_worker_recovery.py` end to end — claim, drop the job without finishing, expire the lease, run a second worker → attempt 1 `abandoned`, request with attempt `2` and the same `Idempotency-Key`, delivery `succeeded`
 - [x] 9.2 Database down in the worker: claim failure logged and survived (existing test, now with a `retry_scheduled` delivery too); finish failure (sessionmaker raising in TX2) → `worker.finish_failed`, then lease expiry → attempt 1 `abandoned`, second request, `succeeded` with `attempt_count` 2
 - [x] 9.3 Destination accepts but closes the connection (respx side effect `httpx.RemoteProtocolError`) → `retryable_error`, `retry_scheduled`, retried
-- [ ] 9.4 Check the remaining rows are covered and note the test name next to each row in the PR description: two workers poll at once (6.4), DB down during ingest (existing ingest atomicity test), destination timeout (7.2), `429` with `Retry-After: 120` (6.5), stale worker finishes after reclaim (6.7)
+- [x] 9.4 Check the remaining rows are covered and note the test name next to each row in the PR description: two workers poll at once (6.4), DB down during ingest (existing ingest atomicity test), destination timeout (7.2), `429` with `Retry-After: 120` (6.5), stale worker finishes after reclaim (6.7)
 
 ## 10. Docs and quality gates
 
