@@ -14,17 +14,19 @@
 | **Attempt** | One concrete HTTP try of a delivery, with its outcome. |
 | **Lease** | Time-limited claim on a delivery by a worker (`lease_expires_at`). |
 | **Dead letter** | Terminal failure state of a delivery that needs human attention. |
-| **Replay** | A new delivery created manually from an existing event. Never mutates the original. |
+| **Replay** | A new delivery created manually from an existing event to a chosen destination. Never mutates the original. |
 
 ## Business rules
 
 1. An accepted event is **immutable**. Replays create new deliveries; nothing rewrites the event.
 2. `202 Accepted` is returned **only after** the transaction storing the event (and its deliveries) commits.
 3. Each (event, active linked destination) produces exactly one automatic delivery at ingest time.
+   Replays are extra deliveries and don't count here.
 4. A delivery has many attempts but **at most one in flight** at a time (enforced by the lease).
 5. Automatic attempts follow the destination's policy, **snapshotted** on the delivery at creation
    (`max_attempts`), so later edits to the destination don't change in-flight deliveries.
-6. A disabled destination receives no new deliveries; its existing pending deliveries **pause**
+6. A disabled destination receives no new deliveries (a replay to it is refused); its existing
+   pending deliveries **pause**
    (the worker doesn't claim them) until it is re-enabled or they are cancelled.
 7. Linking/unlinking destinations never alters historical events or deliveries.
 8. Dead-lettered deliveries keep their event and all attempts; the way forward is a replay.

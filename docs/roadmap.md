@@ -55,8 +55,8 @@ Status legend: ⬜ not started · 🟨 in progress · ✅ archived
   `dead_letter` with reasons, lease expiry → `abandoned` + reclaim, cancel endpoint.
 - **Accept:** see the failure table in reliability.md.
 
-### ⬜ `add-replay`
-- `POST /events/{id}/replay` → new delivery (`is_replay`), original payload.
+### ✅ `add-replay`
+a- `POST /events/{id}/replay` → new delivery (`is_replay`), original payload.
 - **Accept:** original event and deliveries unchanged; new delivery runs through the normal worker path.
 
 **🎯 V1 demo:** the scenario in product.md (fail → retries → dead letter → fix URL → replay → success).

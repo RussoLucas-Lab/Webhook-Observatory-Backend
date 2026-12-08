@@ -100,7 +100,7 @@ app/
 ├── endpoints/           # same files, plus tokens.py (generation, hashing)
 ├── destinations/        # destinations and endpoint ↔ destination routes
 ├── events/              # includes ingest router
-├── deliveries/          # deliveries and attempts: models, read API (replay: add-replay)
+├── deliveries/          # deliveries and attempts: models, read API, cancel, replay
 └── worker/
     ├── __main__.py      # loop, signals, per-delivery processing
     ├── claim.py         # SQL for claiming / finishing (ADR-0008)
