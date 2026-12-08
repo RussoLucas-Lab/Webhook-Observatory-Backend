@@ -2,9 +2,11 @@
 
 from uuid import UUID
 
+from pydantic import SecretStr
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.crypto import encrypt_secret
 from app.endpoints.models import EndpointStatus, IngestEndpoint
 from app.endpoints.schemas import EndpointCreate, EndpointRead, EndpointUpdate
 from app.endpoints.tokens import generate_token, hash_token, token_prefix
@@ -35,6 +37,11 @@ async def _get_for_update(session: AsyncSession, endpoint_id: UUID) -> IngestEnd
     return await session.get(IngestEndpoint, endpoint_id, with_for_update=True)
 
 
+def _encrypted(secret: SecretStr | None) -> bytes | None:
+    """The column value. The plaintext is never assigned to an ORM attribute."""
+    return None if secret is None else encrypt_secret(secret.get_secret_value())
+
+
 async def create(
     session: AsyncSession, project_id: UUID, data: EndpointCreate
 ) -> tuple[IngestEndpoint, str]:
@@ -46,6 +53,8 @@ async def create(
         name=data.name,
         token_hash=hash_token(token),
         token_prefix=token_prefix(token),
+        signature_secret_encrypted=_encrypted(data.signature_secret),
+        signature_header=data.signature_header,
     )
     session.add(endpoint)
     await session.commit()
@@ -86,9 +95,17 @@ async def update(
         raise EndpointRevoked
     changes = {
         field: value
-        for field, value in data.model_dump(exclude_unset=True).items()
+        for field, value in data.model_dump(
+            exclude_unset=True, exclude={"signature_secret"}
+        ).items()
         if getattr(endpoint, field) != value
     }
+    # A new secret always counts as a change: comparing would mean decrypting the old one, and
+    # equal secrets give different ciphertexts. Removing an absent secret changes nothing.
+    if "signature_secret" in data.model_fields_set and (
+        data.signature_secret is not None or endpoint.has_signature_secret
+    ):
+        changes["signature_secret_encrypted"] = _encrypted(data.signature_secret)
     for field, value in changes.items():
         setattr(endpoint, field, value)
     if changes:

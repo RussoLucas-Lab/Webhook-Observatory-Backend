@@ -43,6 +43,17 @@ def filter_headers(raw: Iterable[tuple[bytes, bytes]]) -> dict[str, str]:
     }
 
 
+def truncate_header(headers: dict[str, str], name: str) -> None:
+    """Cut a stored signature to its first 8 characters, in place. Full redaction wins.
+
+    A whole signature next to the exact body would be a ready-made valid request.
+    """
+    key = name.lower()
+    if key in headers and headers[key] != REDACTED:
+        # Enough to tell two signatures apart, useless for forging one.
+        headers[key] = headers[key][:8] + "…"
+
+
 def _without_nul(text: str) -> str:
     # `jsonb` rejects U+0000: keeping it would turn `?x=%00` into a 500.
     return text.replace("\x00", "�")

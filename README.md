@@ -5,8 +5,8 @@ destinations with retries, a dead-letter state and manual replay. This repositor
 API and the worker.
 
 Current state: projects, ingest endpoints, event capture and inspection, destinations, background
-delivery with retries and dead letter, cancel and replay. Signature verification and deduplication
-are not implemented yet. See [docs/roadmap.md](docs/roadmap.md).
+delivery with retries and dead letter, cancel and replay, and optional HMAC signature verification.
+Deduplication is not implemented yet. See [docs/roadmap.md](docs/roadmap.md).
 
 ## Run locally
 

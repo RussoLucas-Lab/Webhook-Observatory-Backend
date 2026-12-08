@@ -59,6 +59,11 @@ def _source_ip(request: Request) -> str | None:
         return None
 
 
+def _bad_signature() -> HTTPException:
+    # One answer whatever failed. No `WWW-Authenticate`: no registered scheme describes this.
+    return HTTPException(401, "Signature verification failed.")
+
+
 @router.api_route(
     "/ingest/{token}/{rest:path}",
     methods=["DELETE", "GET", "HEAD", "OPTIONS", "PATCH", "POST", "PUT"],
@@ -75,6 +80,7 @@ async def below_ingest_url() -> None:
     response_model=IngestAccepted,
     summary="Receive a webhook",
     responses={
+        401: {"model": ProblemDetail, "description": "Missing or invalid signature."},
         404: {"model": ProblemDetail, "description": "Unknown, disabled or revoked token."},
         405: {"model": ProblemDetail, "description": "Only POST is accepted."},
         413: {"model": ProblemDetail, "description": "Body over the size limit."},
@@ -85,6 +91,7 @@ async def below_ingest_url() -> None:
     },
 )
 async def ingest(token: str, request: Request, session: Session) -> IngestAccepted:
+    # The order of the checks is fixed: token (404), size (413), signature (401).
     # No body parameter: FastAPI would read it all, with no limit.
     endpoint_id = await service.lookup_active_endpoint(session, hash_token(token))
     if endpoint_id is None:
@@ -93,20 +100,25 @@ async def ingest(token: str, request: Request, session: Session) -> IngestAccept
     # No transaction is open while we wait for the sender.
     body = await _read_body(request, request.app.state.settings.max_ingest_body_bytes)
 
-    event = await service.store_event(
-        session,
-        Event(
-            endpoint_id=endpoint_id,
-            method=request.method,
-            content_type=request.headers.get("content-type"),
-            raw_body=body,
-            body_size=len(body),
-            headers=filter_headers(request.headers.raw),
-            query_params=filter_query(request.query_params.multi_items()),
-            source_ip=_source_ip(request),
-        ),
+    event = Event(
+        endpoint_id=endpoint_id,
+        method=request.method,
+        content_type=request.headers.get("content-type"),
+        raw_body=body,
+        body_size=len(body),
+        headers=filter_headers(request.headers.raw),
+        query_params=filter_query(request.query_params.multi_items()),
+        source_ip=_source_ip(request),
     )
-    if event is None:
+    # Also verifies the signature, against the settings the endpoint has right now.
+    try:
+        stored = await service.store_event(session, event, request.headers.raw)
+    except service.SignatureRejected:
+        raise _bad_signature() from None
+    except service.SignatureSecretUnreadable:
+        # 500, not 401: the sender did nothing wrong and should retry.
+        raise HTTPException(500, "An unexpected error occurred.") from None
+    if stored is None:
         raise _not_found()
     # Only reached after the commit.
-    return IngestAccepted(event_id=event.id, received_at=event.received_at)
+    return IngestAccepted(event_id=stored.id, received_at=stored.received_at)

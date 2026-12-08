@@ -19,15 +19,14 @@ name is case-insensitive.
 
 | Method | Path | Result |
 |---|---|---|
-| POST | `/ingest/{token}` | `202` stored · `404` unknown/disabled/revoked · `405` other method · `413` too large |
+| POST | `/ingest/{token}` | `202` stored · `401` missing/invalid signature · `404` unknown/disabled/revoked · `405` other method · `413` too large |
 
 ```json
 { "event_id": "3f6c…", "status": "accepted", "received_at": "2026-01-15T12:30:00Z" }
 ```
 
 Any content type is accepted; the body is stored as raw bytes. `202` is sent only after the commit,
-and every accepted request creates a new event. `200` duplicate arrives with `deduplicate-events`;
-`401` bad signature with `verify-signatures`.
+and every accepted request creates a new event. `200` duplicate arrives with `deduplicate-events`.
 
 - Only `POST`. Any other method is `405`, whether or not the token is valid.
 - A trailing slash, extra path segments or a doubled leading slash are `404`, never a redirect.
@@ -37,6 +36,13 @@ and every accepted request creates a new event. `200` duplicate arrives with `de
   reading, and by counting bytes for chunked requests. Exactly the limit is accepted. A bad token is
   `404` even if the body is too large.
 - Disabling or revoking also applies to requests still being received: they get `404`.
+- `401` only on endpoints with a signature secret: the signature header is missing, repeated,
+  malformed or wrong. The response is the same for every reason and has no `WWW-Authenticate`.
+- The checks run in a fixed order: token (`404`), size (`413`), signature (`401`).
+- The signature is `hex(HMAC_SHA256(secret, raw_body))` in the endpoint's `signature_header`,
+  optionally prefixed with `sha256=` (see [security.md](security.md#hmac-signature-verification-optional-per-endpoint)).
+- A changed secret or header also applies to requests still being received.
+- `500` if the stored secret cannot be decrypted: nothing is stored.
 
 ## Admin API (`/api/v1`)
 
@@ -63,27 +69,32 @@ stored value actually changes.
 | POST | `/projects/{project_id}/endpoints` | `201`; response includes `token` and `ingest_url` **once** |
 | GET | `/projects/{project_id}/endpoints` | paginated; every status, revoked included |
 | GET | `/endpoints/{endpoint_id}` | shows `token_prefix`, never the token or its hash |
-| PATCH | `/endpoints/{endpoint_id}` | name, status (`active`/`disabled`) |
+| PATCH | `/endpoints/{endpoint_id}` | name, status (`active`/`disabled`), signature secret and header |
 | POST | `/endpoints/{endpoint_id}/revoke` | `200` + endpoint; final |
 
 Representation: `id`, `project_id`, `name`, `token_prefix`, `status`
-(`active`/`disabled`/`revoked`), `created_at`, `updated_at`, `revoked_at` (set only when revoked).
+(`active`/`disabled`/`revoked`), `signature_header`, `has_signature_secret`, `created_at`,
+`updated_at`, `revoked_at` (set only when revoked).
 
-Create accepts only `name` (1–120 characters, not unique). The response adds `token` and
+Create requires `name` (1–120 characters, not unique). Optional: `signature_secret` (1–255
+characters without control characters; turns verification on) and `signature_header` (an HTTP token
+of up to 100 characters, default `X-Signature`). The secret is write-only: stored encrypted, never
+returned, not even masked. The response adds `token` and
 `ingest_url` (`<PUBLIC_BASE_URL>/ingest/<token>`) and carries `Cache-Control: no-store`. A lost token
 cannot be recovered: revoke the endpoint and create another.
 
-`PATCH` changes only the members present; `null`, unknown members and `status: revoked` are `422`.
-`updated_at` changes only when a stored value actually changes.
+`PATCH` changes only the members present. A `signature_secret` string replaces the secret,
+`"signature_secret": null` removes it and absent keeps it; changing the header keeps the secret.
+`null` for any other member, unknown members and `status: revoked` are `422`. `updated_at` changes
+only when a stored value actually changes (setting a secret always counts).
 
 Revoking works from `active` and `disabled` and cannot be undone. Revoking again returns `200` with
 the endpoint unchanged. Any `PATCH` on a revoked endpoint, including `{}`, is `409`.
 
 Unknown project or endpoint → `404`; malformed id → `422`.
 
-Signature secret/header (and `has_signature_secret`) and `event_id_header` arrive with
-`verify-signatures` and `deduplicate-events`. A per-endpoint `max_body_bytes` is a possible future
-change.
+`event_id_header` arrives with `deduplicate-events`. A per-endpoint `max_body_bytes` is a possible
+future change.
 
 ### Destinations and routes
 

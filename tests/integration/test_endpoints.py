@@ -13,18 +13,22 @@ from httpx import ASGITransport, AsyncClient, Response
 from sqlalchemy import func, text
 
 from app.config import Settings
+from app.crypto import decrypt_secret
 from app.endpoints.models import EndpointStatus, IngestEndpoint
 from app.main import create_app
 
 API = "/api/v1"
 UNKNOWN_ID = "6f1c3a7e-0000-4000-8000-000000000000"
 UNKNOWN = f"{API}/endpoints/{UNKNOWN_ID}"
+SECRET = "whsec-s3cr3t-value"  # noqa: S105  (fake)
 KEYS = {
     "id",
     "project_id",
     "name",
     "token_prefix",
     "status",
+    "signature_header",
+    "has_signature_secret",
     "created_at",
     "updated_at",
     "revoked_at",
@@ -46,11 +50,11 @@ def item(endpoint: dict[str, Any]) -> str:
 
 
 async def create(
-    client: AsyncClient, project_id: str | None = None, name: str = "Stripe"
+    client: AsyncClient, project_id: str | None = None, name: str = "Stripe", **body: Any
 ) -> dict[str, Any]:
     """The create response: the representation plus `token` and `ingest_url`."""
     project_id = project_id or await create_project(client)
-    response = await client.post(collection(project_id), json={"name": name})
+    response = await client.post(collection(project_id), json={"name": name} | body)
     assert response.status_code == 201, response.text
     return response.json()
 
@@ -94,6 +98,20 @@ async def test_response_shape(admin_client: AsyncClient) -> None:
         assert datetime.fromisoformat(body[field]).utcoffset() == timedelta(0)
     assert body["status"] == "active"
     assert body["revoked_at"] is None
+    assert body["signature_header"] == "X-Signature"
+    assert body["has_signature_secret"] is False
+
+
+async def test_response_shape_with_a_signature_secret(admin_client: AsyncClient) -> None:
+    created = await create(
+        admin_client, signature_secret=SECRET, signature_header="X-Hub-Signature-256"
+    )
+
+    body = await read(admin_client, created)
+
+    assert set(body) == KEYS
+    assert body["has_signature_secret"] is True
+    assert body["signature_header"] == "X-Hub-Signature-256"
 
 
 # Create
@@ -116,6 +134,32 @@ async def test_create_returns_token_and_ingest_url(admin_client: AsyncClient) ->
     assert re.fullmatch(r"[A-Za-z0-9_-]{43,}", body["token"])
     assert body["ingest_url"] == f"http://localhost:8000/ingest/{body['token']}"
     assert body["token_prefix"] == body["token"][:8]
+    assert body["signature_header"] == "X-Signature"
+    assert body["has_signature_secret"] is False
+
+
+@pytest.mark.parametrize(
+    ("settings_sent", "has_secret", "header"),
+    [
+        (
+            {"signature_secret": SECRET, "signature_header": "X-Hub-Signature-256"},
+            True,
+            "X-Hub-Signature-256",
+        ),
+        ({"signature_secret": SECRET}, True, "X-Signature"),
+        ({"signature_secret": None}, False, "X-Signature"),
+        ({"signature_secret": "s" * 255}, True, "X-Signature"),
+    ],
+    ids=["secret-and-header", "secret-only", "null-secret", "maximum-length"],
+)
+async def test_create_with_signature_settings(
+    admin_client: AsyncClient, settings_sent: dict[str, Any], has_secret: bool, header: str
+) -> None:
+    body = await create(admin_client, **settings_sent)
+
+    assert set(body) == KEYS | {"token", "ingest_url"}
+    assert body["has_signature_secret"] is has_secret
+    assert body["signature_header"] == header
 
 
 @pytest.fixture
@@ -186,6 +230,17 @@ async def test_create_with_malformed_project_id(admin_client: AsyncClient) -> No
         ({"name": "n" * 121}, "name"),
         ({"name": "Stripe", "token": "my-own-token"}, "token"),
         ({"name": "Stripe", "status": "disabled"}, "status"),
+        ({"name": "Stripe", "has_signature_secret": True}, "has_signature_secret"),
+        ({"name": "Stripe", "signature_secret": ""}, "signature_secret"),
+        ({"name": "Stripe", "signature_secret": "s" * 256}, "signature_secret"),
+        ({"name": "Stripe", "signature_secret": "line1\r\nline2"}, "signature_secret"),
+        ({"name": "Stripe", "signature_secret": 12345}, "signature_secret"),
+        ({"name": "Stripe", "signature_header": ""}, "signature_header"),
+        ({"name": "Stripe", "signature_header": "X Signature"}, "signature_header"),
+        ({"name": "Stripe", "signature_header": "X-Sig:"}, "signature_header"),
+        ({"name": "Stripe", "signature_header": "X-Sig\n"}, "signature_header"),
+        ({"name": "Stripe", "signature_header": None}, "signature_header"),
+        ({"name": "Stripe", "signature_header": "h" * 101}, "signature_header"),
     ],
 )
 async def test_invalid_create_stores_nothing(
@@ -243,6 +298,77 @@ async def test_token_is_not_logged(
     logged = "\n".join(f"{record.getMessage()} {record.__dict__}" for record in caplog.records)
     assert caplog.records
     assert created["token"] not in logged
+
+
+# Signature secret: write-only and encrypted
+
+
+async def stored_secret(app: FastAPI, endpoint: dict[str, Any]) -> bytes | None:
+    query = text("SELECT signature_secret_encrypted FROM ingest_endpoints WHERE id = :id")
+    async with app.state.engine.connect() as connection:
+        return await connection.scalar(query, {"id": endpoint["id"]})
+
+
+async def test_secret_is_never_returned(admin_client: AsyncClient) -> None:
+    project_id = await create_project(admin_client)
+    created = await admin_client.post(
+        collection(project_id), json={"name": "Stripe", "signature_secret": SECRET}
+    )
+    endpoint = created.json()
+
+    responses = [
+        await admin_client.get(item(endpoint)),
+        await admin_client.get(collection(project_id)),
+        await patch(admin_client, endpoint, {"name": "Renamed"}),
+        await revoke(admin_client, endpoint),
+    ]
+
+    for response in [created, *responses]:
+        assert response.is_success
+        assert SECRET not in response.text
+        assert '"signature_secret' not in response.text
+        assert '"has_signature_secret":true' in response.text
+
+
+async def test_secret_is_stored_encrypted(admin_client: AsyncClient, app: FastAPI) -> None:
+    first = await create(admin_client, signature_secret=SECRET)
+    second = await create(admin_client, signature_secret=SECRET)
+
+    async with app.state.engine.connect() as connection:
+        rows = (await connection.execute(text("SELECT * FROM ingest_endpoints"))).mappings().all()
+
+    assert all(SECRET not in str(value) for row in rows for value in row.values())
+    stored = [await stored_secret(app, endpoint) for endpoint in (first, second)]
+    assert [decrypt_secret(value) for value in stored] == [SECRET, SECRET]
+    # Fernet uses a random IV: equal secrets do not give equal ciphertexts.
+    assert stored[0] != stored[1]
+
+
+async def test_secret_is_not_logged(
+    admin_client: AsyncClient, caplog: pytest.LogCaptureFixture
+) -> None:
+    project_id = await create_project(admin_client)
+    caplog.set_level(logging.DEBUG)
+
+    created = await create(admin_client, project_id, signature_secret=SECRET)
+    await patch(admin_client, created, {"signature_secret": "whsec-n3w-s3cr3t"})
+
+    logged = "\n".join(f"{record.getMessage()} {record.__dict__}" for record in caplog.records)
+    assert caplog.records
+    assert SECRET not in logged
+    assert "whsec-n3w-s3cr3t" not in logged
+
+
+async def test_rejected_secret_is_not_echoed(admin_client: AsyncClient) -> None:
+    project_id = await create_project(admin_client)
+
+    response = await admin_client.post(
+        collection(project_id),
+        json={"name": "Stripe", "signature_secret": "s3cr3t-with\nnewline"},
+    )
+
+    assert_problem(response, 422, "signature_secret")
+    assert "s3cr3t-with" not in response.text
 
 
 # Get
@@ -377,7 +503,14 @@ async def test_disable_and_re_enable(admin_client: AsyncClient) -> None:
     assert enabled.json()["status"] == "active"
 
 
-@pytest.mark.parametrize("body", [{}, {"name": "Stripe", "status": "active"}])
+@pytest.mark.parametrize(
+    "body",
+    [
+        {},
+        {"name": "Stripe", "status": "active", "signature_header": "X-Signature"},
+        {"signature_secret": None},
+    ],
+)
 async def test_patch_without_changes_is_a_no_op(
     admin_client: AsyncClient, body: dict[str, Any]
 ) -> None:
@@ -400,17 +533,95 @@ async def test_patch_without_changes_is_a_no_op(
         ({"name": ""}, "name"),
         ({"name": "n" * 121}, "name"),
         ({"token_prefix": "abcdefgh"}, "token_prefix"),
+        ({"signature_header": None}, "signature_header"),
+        ({"signature_header": "Bad Name"}, "signature_header"),
+        ({"signature_secret": ""}, "signature_secret"),
+        ({"name": "Renamed", "signature_secret": "bad\x00secret"}, "signature_secret"),
+        ({"has_signature_secret": False}, "has_signature_secret"),
     ],
 )
 async def test_invalid_patch_changes_nothing(
-    admin_client: AsyncClient, body: dict[str, Any], field: str
+    admin_client: AsyncClient, app: FastAPI, body: dict[str, Any], field: str
 ) -> None:
-    created = await create(admin_client)
+    created = await create(admin_client, signature_secret=SECRET)
     before = await read(admin_client, created)
 
     assert_problem(await patch(admin_client, created, body), 422, field)
 
     assert await read(admin_client, created) == before
+    assert decrypt_secret(await stored_secret(app, created)) == SECRET
+
+
+def updated_at(endpoint: dict[str, Any]) -> datetime:
+    return datetime.fromisoformat(endpoint["updated_at"])
+
+
+async def test_set_and_replace_the_signature_secret(
+    admin_client: AsyncClient, app: FastAPI
+) -> None:
+    created = await create(admin_client)
+    before = await read(admin_client, created)
+
+    first = (await patch(admin_client, created, {"signature_secret": "whsec-old-111"})).json()
+    second = (await patch(admin_client, created, {"signature_secret": "whsec-new-222"})).json()
+
+    assert first["has_signature_secret"] is True
+    assert first["signature_header"] == "X-Signature"
+    assert second["has_signature_secret"] is True
+    assert updated_at(before) < updated_at(first) < updated_at(second)
+    assert decrypt_secret(await stored_secret(app, created)) == "whsec-new-222"
+
+
+async def test_remove_the_signature_secret(admin_client: AsyncClient, app: FastAPI) -> None:
+    created = await create(
+        admin_client, signature_secret=SECRET, signature_header="X-Hub-Signature-256"
+    )
+
+    response = await patch(admin_client, created, {"signature_secret": None})
+
+    assert response.status_code == 200
+    after = response.json()
+    assert after["has_signature_secret"] is False
+    assert after["signature_header"] == "X-Hub-Signature-256"
+    assert updated_at(after) > updated_at(created)
+    assert await stored_secret(app, created) is None
+
+
+async def test_change_the_signature_header_only(admin_client: AsyncClient, app: FastAPI) -> None:
+    created = await create(admin_client, signature_secret=SECRET)
+    ciphertext = await stored_secret(app, created)
+
+    response = await patch(admin_client, created, {"signature_header": "X-Hub-Signature-256"})
+
+    assert response.json()["signature_header"] == "X-Hub-Signature-256"
+    assert response.json()["has_signature_secret"] is True
+    assert updated_at(response.json()) > updated_at(created)
+    assert await stored_secret(app, created) == ciphertext
+
+
+async def test_rename_keeps_the_signature_settings(admin_client: AsyncClient, app: FastAPI) -> None:
+    created = await create(
+        admin_client, signature_secret=SECRET, signature_header="X-Hub-Signature-256"
+    )
+
+    response = await patch(admin_client, created, {"name": "Renamed"})
+
+    assert response.json()["has_signature_secret"] is True
+    assert response.json()["signature_header"] == "X-Hub-Signature-256"
+    assert decrypt_secret(await stored_secret(app, created)) == SECRET
+
+
+@pytest.mark.parametrize("body", [{"signature_secret": None}, {"signature_header": "X-Other"}])
+async def test_revoked_endpoint_signature_settings_are_frozen(
+    admin_client: AsyncClient, body: dict[str, Any]
+) -> None:
+    created = await create(admin_client, signature_secret=SECRET)
+    revoked = (await revoke(admin_client, created)).json()
+
+    assert_problem(await patch(admin_client, created, body), 409)
+
+    assert await read(admin_client, created) == revoked
+    assert revoked["has_signature_secret"] is True
 
 
 async def test_patch_unknown_endpoint(admin_client: AsyncClient) -> None:

@@ -1,6 +1,6 @@
 import pytest
 
-from app.events.redaction import filter_headers, filter_query, is_sensitive
+from app.events.redaction import filter_headers, filter_query, is_sensitive, truncate_header
 
 
 @pytest.mark.parametrize(
@@ -77,3 +77,26 @@ def test_nul_is_replaced_in_names_and_values() -> None:
 
 def test_empty_query() -> None:
     assert filter_query([]) == {}
+
+
+@pytest.mark.parametrize(
+    ("value", "stored"),
+    [("485030f49362e3fd", "485030f4…"), ("sha256=485030f4", "sha256=4…")],
+    ids=["plain", "prefixed"],
+)
+def test_truncate_header(value: str, stored: str) -> None:
+    headers = {"x-signature": value, "x-other": value}
+
+    # The configured name may differ in case from the stored, lower-cased one.
+    truncate_header(headers, "X-Signature")
+
+    assert headers == {"x-signature": stored, "x-other": value}
+
+
+@pytest.mark.parametrize("headers", [{}, {"authorization": "[REDACTED]"}])
+def test_truncate_header_leaves_absent_and_redacted(headers: dict[str, str]) -> None:
+    before = dict(headers)
+
+    truncate_header(headers, "Authorization")
+
+    assert headers == before

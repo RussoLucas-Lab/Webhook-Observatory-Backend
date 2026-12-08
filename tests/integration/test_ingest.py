@@ -104,6 +104,15 @@ async def test_every_request_is_a_new_event(
     assert await count_events(app) == 2
 
 
+async def test_no_signature_needed_without_a_secret(
+    client: AsyncClient, admin_client: AsyncClient
+) -> None:
+    endpoint = await create_endpoint(admin_client)
+
+    assert endpoint["has_signature_secret"] is False
+    assert (await client.post(url(endpoint), content=b"x")).status_code == 202
+
+
 # Byte-exact
 
 

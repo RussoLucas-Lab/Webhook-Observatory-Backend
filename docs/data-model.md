@@ -36,8 +36,8 @@ erDiagram
 | token_hash | char(64) | SHA-256 hex of the token, **unique** |
 | token_prefix | varchar(8) | first chars of the token, to recognize it in lists |
 | status | enum `endpoint_status` | `active` / `disabled` / `revoked` |
-| signature_secret_encrypted | bytea | Fernet; null = no HMAC verification. Added by `verify-signatures` |
-| signature_header | varchar(100) | default `X-Signature`. Added by `verify-signatures` |
+| signature_secret_encrypted | bytea | Fernet; null = no HMAC verification |
+| signature_header | varchar(100) | not null, default `X-Signature` |
 | event_id_header | varchar(100) | nullable; header carrying the provider event id (dedup). Added by `deduplicate-events` |
 | max_body_bytes | integer | not created: per-endpoint limit is a possible future change (the global `MAX_INGEST_BODY_BYTES` applies) |
 | created_at, updated_at | timestamptz | |

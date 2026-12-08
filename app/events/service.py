@@ -1,18 +1,35 @@
 """Event operations: storing at ingest, reading for the admin API."""
 
 import base64
+import logging
+from collections.abc import Sequence
 from typing import Any
 from uuid import UUID
 
+from cryptography.fernet import InvalidToken
 from sqlalchemy import Row, Select, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import InstrumentedAttribute
 
+from app.crypto import decrypt_secret
 from app.deliveries import service as deliveries
 from app.endpoints.models import EndpointStatus, IngestEndpoint
 from app.events.models import Event
+from app.events.redaction import truncate_header
 from app.events.schemas import EventDetail, EventFilters, EventSummary
+from app.events.signatures import is_valid_signature
 from app.pagination import Cursor, Page, PageParams, build_page, paginate
+
+logger = logging.getLogger(__name__)
+
+
+class SignatureRejected(Exception):
+    """The signature header is missing, repeated or wrong."""
+
+
+class SignatureSecretUnreadable(Exception):
+    """The stored secret cannot be decrypted, so no request can be judged."""
+
 
 # Only these are read for a list: never the (possibly large) body, headers or query.
 _SUMMARY_COLUMNS = (
@@ -63,21 +80,79 @@ async def lookup_active_endpoint(session: AsyncSession, token_hash: str) -> UUID
     return row.id
 
 
-async def store_event(session: AsyncSession, event: Event) -> Event | None:
+def _verify_signature(
+    endpoint_id: UUID,
+    secret_encrypted: bytes,
+    header: str,
+    raw_headers: Sequence[tuple[bytes, bytes]],
+    body: bytes,
+) -> None:
+    """Raise unless exactly one `header` is present and it signs `body`.
+
+    Logs name the endpoint and a reason code, never a header value or the secret.
+    """
+    try:
+        secret = decrypt_secret(secret_encrypted)
+    except InvalidToken:
+        # Fail closed: accepting would silently turn verification off.
+        logger.error("ingest.signature_secret_unreadable endpoint_id=%s", endpoint_id)
+        raise SignatureSecretUnreadable from None
+    wanted = header.lower().encode()
+    values = [value for name, value in raw_headers if name.lower() == wanted]
+    if not values:
+        reason = "missing"
+    elif len(values) > 1:
+        reason = "repeated"
+    elif not is_valid_signature(secret, body, values[0]):
+        reason = "mismatch"
+    else:
+        return
+    logger.info("ingest.signature_rejected endpoint_id=%s reason=%s", endpoint_id, reason)
+    raise SignatureRejected
+
+
+async def store_event(
+    session: AsyncSession, event: Event, raw_headers: Sequence[tuple[bytes, bytes]]
+) -> Event | None:
     """Second ingest transaction. `None` if the endpoint is no longer active.
 
-    `FOR SHARE` conflicts with the `FOR UPDATE` of revoke and PATCH, so the two are serialised:
-    either the revocation is seen here, or it waits until this event is committed. The foreign
+    `FOR SHARE` conflicts with the `FOR UPDATE` of revoke and PATCH, so they are serialised:
+    either the change is seen here, or it waits until this event is committed. So a revocation or
+    a new signature secret applies to every event stored after that request returned. The foreign
     key alone would not do: it only checks that the endpoint row exists.
+
+    Verifying inside the transaction is fine: it is CPU work only, no waiting on anyone, bounded
+    by the body size limit.
     """
-    status = await session.scalar(
-        select(IngestEndpoint.status)
-        .where(IngestEndpoint.id == event.endpoint_id)
-        .with_for_update(read=True)
-    )
-    if status != EndpointStatus.ACTIVE:
+    endpoint = (
+        await session.execute(
+            select(
+                IngestEndpoint.status,
+                IngestEndpoint.signature_secret_encrypted,
+                IngestEndpoint.signature_header,
+            )
+            .where(IngestEndpoint.id == event.endpoint_id)
+            .with_for_update(read=True)
+        )
+    ).one_or_none()
+    # Status first: a disabled or revoked endpoint must answer 404, signed or not.
+    if endpoint is None or endpoint.status != EndpointStatus.ACTIVE:
         await session.rollback()
         return None
+    if endpoint.signature_secret_encrypted is not None:
+        try:
+            _verify_signature(
+                event.endpoint_id,
+                endpoint.signature_secret_encrypted,
+                endpoint.signature_header,
+                raw_headers,
+                event.raw_body,
+            )
+        except (SignatureRejected, SignatureSecretUnreadable):
+            # Release the row lock now rather than when the request ends.
+            await session.rollback()
+            raise
+        truncate_header(event.headers, endpoint.signature_header)
     session.add(event)
     # Flush, not commit: the deliveries below must go in the same transaction, and the INSERT
     # returns `received_at`, set by the database.
