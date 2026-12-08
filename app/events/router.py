@@ -4,9 +4,12 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi.exceptions import RequestValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import get_session
+from app.deliveries import service as deliveries_service
+from app.deliveries.schemas import DeliveryRead, ReplayCreate
 from app.events import service
 from app.events.schemas import EventDetail, EventFilters, EventSummary
 from app.pagination import Page, PageQuery
@@ -33,6 +36,35 @@ async def get_event(event_id: UUID, session: Session) -> EventDetail:
     if event is None:
         raise _not_found()
     return event
+
+
+@router.post(
+    "/{event_id}/replay",
+    status_code=201,
+    response_model=DeliveryRead,
+    responses={
+        404: {"description": "Event not found."},
+        409: {"description": "The destination is disabled."},
+        422: {"description": "Invalid request, or no such destination in the event's project."},
+    },
+)
+async def replay_event(event_id: UUID, data: ReplayCreate, session: Session) -> DeliveryRead:
+    """Create a new delivery of the stored event to one destination."""
+    try:
+        return await deliveries_service.replay(session, event_id, data.destination_id)
+    except deliveries_service.EventNotFound:
+        raise _not_found() from None
+    except deliveries_service.DestinationNotInProject:
+        error = {
+            "type": "value_error",
+            "loc": ("body", "destination_id"),
+            "msg": "Destination not found in the event's project.",
+        }
+        raise RequestValidationError([error]) from None
+    except deliveries_service.DestinationDisabled:
+        raise HTTPException(
+            409, "Destination is disabled and cannot receive new deliveries."
+        ) from None
 
 
 @router.get(

@@ -158,10 +158,26 @@ moment. `Retry-After` is seconds or an HTTP-date; it is capped because a third p
 
 `POST /api/v1/events/{event_id}/replay` with a `destination_id` from the same project:
 
-- creates a delivery with `is_replay = true`, `status = pending`, `next_attempt_at = now()`;
+- creates a delivery with `is_replay = true`, `status = pending`, `next_attempt_at = now()` and
+  `max_attempts` copied from the destination **now**, then answers `201`;
 - uses the original stored body and content type (edited payloads are a possible future change);
-- works for any destination of the project, linked or not, as long as it is `active`;
-- does not modify the event or earlier deliveries.
+- works for any destination of the project, linked or not, as long as it is `active`, whatever the
+  endpoint's status or the state of earlier deliveries;
+- does not modify the event or earlier deliveries;
+- is **not idempotent**: two requests are two deliveries with two `Idempotency-Key`s. A consumer
+  that must process an event once deduplicates on `X-Webhook-Observatory-Event-Id` (and will then
+  ignore replays too).
+
+The API only inserts the row. The worker treats it like any delivery, so it uses the destination's
+URL, auth header and timeout as they are when it sends ("fix the URL, then replay"). The URL is not
+checked at request time (no DNS inside a transaction): an unsafe one ends `dead_letter` /
+`destination_rejected` without a request.
+
+The destination row is read `FOR SHARE`, the same lock ingest takes. A concurrent disable
+(`FOR UPDATE`) is therefore serialised with the replay: either the delivery is created and then
+pauses, or the replay waits and answers `409`.
+
+Errors: unknown event `404`; unknown or other-project destination `422`; disabled destination `409`.
 
 ## Cancel
 

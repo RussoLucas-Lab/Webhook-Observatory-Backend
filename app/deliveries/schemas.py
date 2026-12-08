@@ -1,6 +1,6 @@
-"""Response bodies for deliveries and attempts.
+"""Request and response bodies for deliveries and attempts.
 
-Neither holds the destination URL, its auth header or the request headers: those are not stored
+No response holds the destination URL, its auth header or the request headers: those are not stored
 with the attempt, so they cannot leak through here.
 """
 
@@ -11,6 +11,14 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict
 
 from app.deliveries.models import AttemptOutcome, DeliveryStatus
+
+
+class ReplayCreate(BaseModel):
+    """Extra members are rejected: an edited `body` must not be silently ignored."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    destination_id: UUID
 
 
 class DeliveryRead(BaseModel):

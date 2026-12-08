@@ -137,7 +137,7 @@ Unknown project, endpoint or destination → `404`; malformed id → `422`.
 | GET | `/events` | filters: `endpoint_id`, `project_id`, `from`, `to`, `limit`, `cursor` |
 | GET | `/events/{event_id}` | metadata + headers + query + body |
 | GET | `/events/{event_id}/body` | raw bytes with original `Content-Type` |
-| POST | `/events/{event_id}/replay` | body: `{ "destination_id": "…" }` → `201` new delivery |
+| POST | `/events/{event_id}/replay` | body: `{ "destination_id": "…" }` → `201` + the new delivery; `404`, `409`, `422` below |
 
 List items are metadata only: `id`, `endpoint_id`, `project_id`, `method`, `content_type`
 (or `null`), `body_size`, `source_ip` (or `null`), `received_at`.
@@ -156,7 +156,14 @@ Detail adds `headers`, `query_params` (name → list of values), `body`, `body_b
 was none) plus `X-Content-Type-Options: nosniff`, `Content-Disposition: attachment` and
 `Content-Security-Policy: sandbox`.
 
-`replay` arrives with `add-replay`; the `external_event_id` filter with `deduplicate-events`.
+**Replay** creates one new delivery of the stored event to one destination per request. The
+destination must be an `active` destination of the event's project; it does not have to be linked to
+the endpoint. Every request creates a delivery: the route is not idempotent. The body takes only
+`destination_id`. Unknown event → `404`; unknown or other-project destination, invalid body or
+malformed id → `422` (for the destination, `errors[].loc` is `["body", "destination_id"]`);
+disabled destination → `409`.
+
+The `external_event_id` filter arrives with `deduplicate-events`.
 
 ### Deliveries
 
