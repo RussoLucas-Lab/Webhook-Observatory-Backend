@@ -11,6 +11,7 @@ from sqlalchemy import (
     Enum,
     ForeignKey,
     Index,
+    LargeBinary,
     String,
     func,
 )
@@ -34,6 +35,9 @@ class IngestEndpoint(Base):
     # The token itself is never stored.
     token_hash: Mapped[str] = mapped_column(CHAR(64))
     token_prefix: Mapped[str] = mapped_column(String(8))
+    # Encrypted, not hashed: checking an HMAC needs the secret itself. Null = no verification.
+    signature_secret_encrypted: Mapped[bytes | None] = mapped_column(LargeBinary)
+    signature_header: Mapped[str] = mapped_column(String(100), server_default="X-Signature")
     status: Mapped[EndpointStatus] = mapped_column(
         # values_callable: store 'active', not the Python member name 'ACTIVE'.
         Enum(
@@ -46,6 +50,10 @@ class IngestEndpoint(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    @property
+    def has_signature_secret(self) -> bool:
+        return self.signature_secret_encrypted is not None
 
     __table_args__ = (
         CheckConstraint(

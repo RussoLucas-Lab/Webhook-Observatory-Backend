@@ -22,12 +22,24 @@ URLs. Both directions need care.
 
 ## HMAC signature verification (optional per endpoint)
 
+See ADR-0010.
+
 - Scheme `hmac-sha256`: `hex(HMAC_SHA256(secret, raw_body))`, read from `signature_header`
-  (default `X-Signature`). A `sha256=` prefix is accepted and stripped.
-- Computed over the **raw body bytes** before any parsing.
-- Compared with `hmac.compare_digest`. Invalid or missing → `401`, no event stored.
+  (default `X-Signature`, matched without regard to case). The key is the secret's UTF-8 bytes. A
+  `sha256=` prefix is accepted and stripped; hex digits may be upper or lower case.
+- Computed over the **raw body bytes** before any parsing. URL, query and headers are not signed.
+- Compared with `hmac.compare_digest` on bytes (constant time, and no error on non-ASCII input).
+- Missing, repeated, malformed or wrong → one identical `401` without `WWW-Authenticate`, no event
+  stored. The log has the endpoint id and a reason code.
+- Order: token (`404`), size (`413`), signature (`401`). Only the holder of a valid, active token can
+  learn that an endpoint wants a signature.
+- Verified inside the transaction that stores the event, under the endpoint row lock: once a
+  `PATCH` has returned, its settings apply, also to requests still being received.
+- Rotation replaces the secret at once; there is no window where both work.
+- A secret that cannot be decrypted fails closed: `500`, nothing stored. Re-enter it with `PATCH`.
 - The secret must be readable to verify, so it's stored **encrypted** (Fernet), not hashed.
-- Timestamp tolerance windows and provider-specific schemes (Stripe, GitHub…) are possible future changes.
+- Known gap: no replay protection. A captured, signed request can be sent again. Timestamp tolerance
+  windows and provider-specific schemes (Stripe, GitHub…) are possible future changes.
 
 ## Stored secrets
 
@@ -49,7 +61,8 @@ URLs. Both directions need care.
   - always redacted: `authorization`, `proxy-authorization`, `cookie`, `set-cookie`, `x-api-key`;
   - redacted if the name contains `token`, `secret`, `password`, `passwd`, `api-key`, `apikey`, `session`;
   - names are compared lower-cased with `_` read as `-` (`access_token`, `API_KEY`);
-  - the endpoint's own `signature_header` is stored truncated (first 8 chars + `…`), with `verify-signatures`;
+  - on an endpoint with a secret, its `signature_header` is stored truncated (first 8 chars + `…`),
+    unless the rules above already redact it;
   - value replaced by `"[REDACTED]"`.
 - Hop-by-hop headers (`connection`, `transfer-encoding`, …) are dropped.
 - A NUL in a query name or value is stored as U+FFFD (`jsonb` rejects it).
