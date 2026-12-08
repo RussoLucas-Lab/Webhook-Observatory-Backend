@@ -95,6 +95,8 @@ async def test_every_request_is_a_new_event(
     client: AsyncClient, admin_client: AsyncClient, app: FastAPI
 ) -> None:
     endpoint = await create_endpoint(admin_client)
+    # Deduplication is opt-in: without the setting nothing is compared.
+    assert endpoint["event_id_header"] is None
 
     first = await client.post(url(endpoint), content=b"same")
     second = await client.post(url(endpoint), content=b"same")
@@ -102,6 +104,24 @@ async def test_every_request_is_a_new_event(
     assert first.status_code == second.status_code == 202
     assert first.json()["event_id"] != second.json()["event_id"]
     assert await count_events(app) == 2
+
+
+async def test_repeated_event_id_is_not_a_new_event(
+    client: AsyncClient, admin_client: AsyncClient, app: FastAPI
+) -> None:
+    endpoint = await create_endpoint(admin_client)
+    await admin_client.patch(
+        f"{API}/endpoints/{endpoint['id']}", json={"event_id_header": "X-Event-Id"}
+    )
+    headers = {"X-Event-Id": "evt_123"}
+
+    first = await client.post(url(endpoint), content=b"same", headers=headers)
+    second = await client.post(url(endpoint), content=b"same", headers=headers)
+
+    assert (first.status_code, first.json()["status"]) == (202, "accepted")
+    assert (second.status_code, second.json()["status"]) == (200, "duplicate")
+    assert first.json()["event_id"] == second.json()["event_id"]
+    assert await count_events(app) == 1
 
 
 async def test_no_signature_needed_without_a_secret(

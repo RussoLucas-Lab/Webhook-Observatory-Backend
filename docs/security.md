@@ -41,6 +41,15 @@ See ADR-0010.
 - Known gap: no replay protection. A captured, signed request can be sent again. Timestamp tolerance
   windows and provider-specific schemes (Stripe, GitHub…) are possible future changes.
 
+## Event id (deduplication)
+
+- The provider's event id is untrusted sender text. It is stored and returned by the admin API, but
+  never logged.
+- `event_id_header` cannot be a name whose value is redacted, nor the `signature_header`: either would
+  copy a hidden value in clear into `external_event_id`.
+- Duplicates are reported only to requests that passed the token, size and signature checks, so a
+  stranger cannot probe which ids are known. The `200` carries only the stored event's id and time.
+
 ## Stored secrets
 
 - HMAC secrets and destination auth header values are encrypted with Fernet using

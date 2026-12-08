@@ -8,6 +8,7 @@ from ipaddress import ip_address
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import JSONResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import get_session
@@ -16,7 +17,7 @@ from app.errors import ProblemDetail
 from app.events import service
 from app.events.models import Event
 from app.events.redaction import filter_headers, filter_query
-from app.events.schemas import IngestAccepted
+from app.events.schemas import IngestAccepted, IngestDuplicate
 
 router = APIRouter(tags=["ingest"])
 
@@ -80,6 +81,7 @@ async def below_ingest_url() -> None:
     response_model=IngestAccepted,
     summary="Receive a webhook",
     responses={
+        200: {"model": IngestDuplicate, "description": "Repeated event id: nothing was stored."},
         401: {"model": ProblemDetail, "description": "Missing or invalid signature."},
         404: {"model": ProblemDetail, "description": "Unknown, disabled or revoked token."},
         405: {"model": ProblemDetail, "description": "Only POST is accepted."},
@@ -90,8 +92,8 @@ async def below_ingest_url() -> None:
         "requestBody": {"content": {"*/*": {"schema": {"type": "string", "format": "binary"}}}}
     },
 )
-async def ingest(token: str, request: Request, session: Session) -> IngestAccepted:
-    # The order of the checks is fixed: token (404), size (413), signature (401).
+async def ingest(token: str, request: Request, session: Session) -> IngestAccepted | JSONResponse:
+    # The order of the checks is fixed: token (404), size (413), signature (401), duplicate (200).
     # No body parameter: FastAPI would read it all, with no limit.
     endpoint_id = await service.lookup_active_endpoint(session, hash_token(token))
     if endpoint_id is None:
@@ -110,7 +112,8 @@ async def ingest(token: str, request: Request, session: Session) -> IngestAccept
         query_params=filter_query(request.query_params.multi_items()),
         source_ip=_source_ip(request),
     )
-    # Also verifies the signature, against the settings the endpoint has right now.
+    # Also verifies the signature and detects duplicates, against the settings the endpoint has
+    # right now.
     try:
         stored = await service.store_event(session, event, request.headers.raw)
     except service.SignatureRejected:
@@ -120,5 +123,10 @@ async def ingest(token: str, request: Request, session: Session) -> IngestAccept
         raise HTTPException(500, "An unexpected error occurred.") from None
     if stored is None:
         raise _not_found()
+    if stored.duplicate:
+        # A success status: we do have the event, and a 4xx would make the provider keep
+        # retrying. Not 202: nothing was queued by this request.
+        duplicate = IngestDuplicate(event_id=stored.id, received_at=stored.received_at)
+        return JSONResponse(duplicate.model_dump(mode="json"), status_code=200)
     # Only reached after the commit.
     return IngestAccepted(event_id=stored.id, received_at=stored.received_at)

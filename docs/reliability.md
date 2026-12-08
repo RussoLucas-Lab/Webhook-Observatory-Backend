@@ -147,11 +147,23 @@ moment. `Retry-After` is seconds or an HTTP-date; it is capped because a third p
 
 ## Ingest idempotency (deduplication)
 
+See ADR-0011.
+
 - Optional per endpoint: `event_id_header` (e.g. `X-Event-Id`, `Webhook-Id`).
-- If set and present, the value is stored as `external_event_id`; the partial unique index
-  `(endpoint_id, external_event_id)` rejects duplicates.
-- Implementation: `INSERT … ON CONFLICT DO NOTHING RETURNING id`; on conflict, fetch the existing
-  event and answer `200 {"status": "duplicate", "event_id": <existing>}`. No new deliveries.
+- A usable id is that header appearing exactly once, with 1–255 characters after trimming spaces and
+  tabs. It is case-sensitive. Otherwise the request is stored without an id: **when in doubt, store**.
+- Ids are unique per endpoint, enforced by the partial unique index on
+  `(external_event_id, endpoint_id)`.
+- `INSERT … ON CONFLICT DO NOTHING RETURNING`; on conflict, read the stored event and answer `200`
+  with `event_id`, `status: duplicate` and its `received_at`. No new event, no deliveries.
+- First one wins: bodies are not compared.
+- Only committed events count: after a `401`, `413` or `5xx`, the provider's retry is stored.
+- Two requests with one id at once: the second waits for the first's transaction. Commit → it is a
+  duplicate; rollback → it stores the event. Other ids do not wait.
+- An id is remembered as long as its event is stored.
+- A duplicate of an event whose delivery is `dead_letter` creates no delivery: use replay.
+- Changing or clearing the setting rewrites no event. Events stored without an id never match; ids
+  read under an earlier header name still do.
 - No body-similarity dedup. Not every provider sends a unique id.
 
 ## Replay

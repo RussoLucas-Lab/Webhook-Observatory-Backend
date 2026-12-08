@@ -16,6 +16,7 @@ SUMMARY_KEYS = {
     "id",
     "endpoint_id",
     "project_id",
+    "external_event_id",
     "method",
     "content_type",
     "body_size",
@@ -169,6 +170,56 @@ async def test_unknown_filter_target_is_empty(admin_client: AsyncClient, name: s
     assert response.json() == {"items": [], "next_cursor": None}
 
 
+async def endpoint_with_ids(admin: AsyncClient) -> dict[str, Any]:
+    endpoint = await create_endpoint(admin)
+    response = await admin.patch(
+        f"{API}/endpoints/{endpoint['id']}", json={"event_id_header": "X-Event-Id"}
+    )
+    assert response.status_code == 200, response.text
+    return endpoint
+
+
+async def send_id(admin: AsyncClient, endpoint: dict[str, Any], event_id: str) -> str:
+    response = await admin.post(f"/ingest/{endpoint['token']}", headers={"X-Event-Id": event_id})
+    assert response.status_code == 202, response.text
+    return response.json()["event_id"]
+
+
+async def test_external_event_id_in_list_and_detail(admin_client: AsyncClient) -> None:
+    without = await send(admin_client, await create_endpoint(admin_client))
+    with_id = await send_id(admin_client, await endpoint_with_ids(admin_client), "evt_123")
+
+    items = (await admin_client.get(EVENTS)).json()["items"]
+
+    assert {item["id"]: item["external_event_id"] for item in items} == {
+        without: None,
+        with_id: "evt_123",
+    }
+    detail = (await admin_client.get(f"{EVENTS}/{with_id}")).json()
+    assert detail["external_event_id"] == "evt_123"
+
+
+async def test_filter_by_external_event_id(admin_client: AsyncClient) -> None:
+    first = await endpoint_with_ids(admin_client)
+    second = await endpoint_with_ids(admin_client)
+    one = await send_id(admin_client, first, "evt_1")
+    await send_id(admin_client, first, "evt_2")
+    other = await send_id(admin_client, second, "evt_1")
+
+    assert await listed(admin_client, external_event_id="evt_1") == [other, one]
+    assert await listed(admin_client, external_event_id="evt_1", endpoint_id=first["id"]) == [one]
+
+
+@pytest.mark.parametrize("value", ["evt_12", "EVT_123", "evt_unknown"])
+async def test_external_event_id_filter_is_exact(admin_client: AsyncClient, value: str) -> None:
+    await send_id(admin_client, await endpoint_with_ids(admin_client), "evt_123")
+
+    response = await admin_client.get(EVENTS, params={"external_event_id": value})
+
+    assert response.status_code == 200
+    assert response.json() == {"items": [], "next_cursor": None}
+
+
 async def test_events_of_revoked_endpoints_remain_listed(admin_client: AsyncClient) -> None:
     endpoint = await create_endpoint(admin_client)
     event_id = await send(admin_client, endpoint)
@@ -186,6 +237,8 @@ async def test_events_of_revoked_endpoints_remain_listed(admin_client: AsyncClie
         ("from", "1768478400"),
         ("to", "2026-01-15T12:00:00"),
         ("limit", "201"),
+        ("external_event_id", ""),
+        ("external_event_id", "x" * 256),
     ],
 )
 async def test_invalid_list_parameters(admin_client: AsyncClient, name: str, value: str) -> None:

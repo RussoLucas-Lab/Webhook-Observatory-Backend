@@ -38,7 +38,7 @@ erDiagram
 | status | enum `endpoint_status` | `active` / `disabled` / `revoked` |
 | signature_secret_encrypted | bytea | Fernet; null = no HMAC verification |
 | signature_header | varchar(100) | not null, default `X-Signature` |
-| event_id_header | varchar(100) | nullable; header carrying the provider event id (dedup). Added by `deduplicate-events` |
+| event_id_header | varchar(100) | nullable; header carrying the provider event id (dedup); null = no deduplication |
 | max_body_bytes | integer | not created: per-endpoint limit is a possible future change (the global `MAX_INGEST_BODY_BYTES` applies) |
 | created_at, updated_at | timestamptz | |
 | revoked_at | timestamptz | nullable |
@@ -81,7 +81,7 @@ for listing, and `(destination_id)`.
 |---|---|---|
 | id | uuid PK | |
 | endpoint_id | uuid FK → ingest_endpoints | |
-| external_event_id | varchar(255) | nullable, from `event_id_header`. Added by `deduplicate-events` |
+| external_event_id | varchar(255) | nullable, from `event_id_header`; CHECK `<> ''` |
 | method | varchar(10) | |
 | content_type | text | nullable; never truncated, the body download sends it back |
 | raw_body | bytea | exact bytes received (ADR-0004) |
@@ -138,7 +138,7 @@ NULL)`, `(status IN ('succeeded','dead_letter','cancelled')) = (completed_at IS 
 | `ingest_endpoints(project_id, created_at DESC, id DESC)` | Listing + cursor pagination |
 | `events(endpoint_id, received_at DESC, id DESC)` | Listing one endpoint + cursor pagination |
 | `events(received_at DESC, id DESC)` | Listing without an endpoint filter |
-| `events(endpoint_id, external_event_id)` unique **partial** `WHERE external_event_id IS NOT NULL` | Deduplication |
+| `events(external_event_id, endpoint_id)` unique **partial** `WHERE external_event_id IS NOT NULL` | Deduplication; list filter by id (hence the id first) |
 | `deliveries(next_attempt_at)` partial `WHERE status IN ('pending','retry_scheduled')` | Claim due work |
 | `deliveries(lease_expires_at)` partial `WHERE status = 'processing'` | Recover expired leases (migration `0007`) |
 | `deliveries(created_at DESC, id DESC)` | Listing without filters |

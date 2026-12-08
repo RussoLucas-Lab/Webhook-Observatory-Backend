@@ -19,14 +19,24 @@ name is case-insensitive.
 
 | Method | Path | Result |
 |---|---|---|
-| POST | `/ingest/{token}` | `202` stored · `401` missing/invalid signature · `404` unknown/disabled/revoked · `405` other method · `413` too large |
+| POST | `/ingest/{token}` | `202` stored · `200` duplicate · `401` missing/invalid signature · `404` unknown/disabled/revoked · `405` other method · `413` too large |
 
 ```json
 { "event_id": "3f6c…", "status": "accepted", "received_at": "2026-01-15T12:30:00Z" }
 ```
 
 Any content type is accepted; the body is stored as raw bytes. `202` is sent only after the commit,
-and every accepted request creates a new event. `200` duplicate arrives with `deduplicate-events`.
+and every `202` creates a new event.
+
+On an endpoint with an `event_id_header`, a request that repeats the id of a stored event of that
+endpoint creates nothing (no event, no delivery) and is answered `200` with that event:
+
+```json
+{ "event_id": "3f6c…", "status": "duplicate", "received_at": "2026-01-15T12:30:00Z" }
+```
+
+The rules are in [reliability.md](reliability.md#ingest-idempotency-deduplication). Without the
+setting, two identical requests are two events.
 
 - Only `POST`. Any other method is `405`, whether or not the token is valid.
 - A trailing slash, extra path segments or a doubled leading slash are `404`, never a redirect.
@@ -38,7 +48,7 @@ and every accepted request creates a new event. `200` duplicate arrives with `de
 - Disabling or revoking also applies to requests still being received: they get `404`.
 - `401` only on endpoints with a signature secret: the signature header is missing, repeated,
   malformed or wrong. The response is the same for every reason and has no `WWW-Authenticate`.
-- The checks run in a fixed order: token (`404`), size (`413`), signature (`401`).
+- The checks run in a fixed order: token (`404`), size (`413`), signature (`401`), duplicate (`200`).
 - The signature is `hex(HMAC_SHA256(secret, raw_body))` in the endpoint's `signature_header`,
   optionally prefixed with `sha256=` (see [security.md](security.md#hmac-signature-verification-optional-per-endpoint)).
 - A changed secret or header also applies to requests still being received.
@@ -69,12 +79,12 @@ stored value actually changes.
 | POST | `/projects/{project_id}/endpoints` | `201`; response includes `token` and `ingest_url` **once** |
 | GET | `/projects/{project_id}/endpoints` | paginated; every status, revoked included |
 | GET | `/endpoints/{endpoint_id}` | shows `token_prefix`, never the token or its hash |
-| PATCH | `/endpoints/{endpoint_id}` | name, status (`active`/`disabled`), signature secret and header |
+| PATCH | `/endpoints/{endpoint_id}` | name, status (`active`/`disabled`), signature secret and header, event id header |
 | POST | `/endpoints/{endpoint_id}/revoke` | `200` + endpoint; final |
 
 Representation: `id`, `project_id`, `name`, `token_prefix`, `status`
-(`active`/`disabled`/`revoked`), `signature_header`, `has_signature_secret`, `created_at`,
-`updated_at`, `revoked_at` (set only when revoked).
+(`active`/`disabled`/`revoked`), `signature_header`, `has_signature_secret`, `event_id_header`
+(`null` = no deduplication), `created_at`, `updated_at`, `revoked_at` (set only when revoked).
 
 Create requires `name` (1–120 characters, not unique). Optional: `signature_secret` (1–255
 characters without control characters; turns verification on) and `signature_header` (an HTTP token
@@ -83,7 +93,13 @@ returned, not even masked. The response adds `token` and
 `ingest_url` (`<PUBLIC_BASE_URL>/ingest/<token>`) and carries `Cache-Control: no-store`. A lost token
 cannot be recovered: revoke the endpoint and create another.
 
-`PATCH` changes only the members present. A `signature_secret` string replaces the secret,
+Also optional: `event_id_header`, the header carrying the provider's event id (an HTTP token of up
+to 100 characters, or `null`). `422` if it is a name whose value is stored redacted (see
+[security.md](security.md#inbound-payload-handling)) or equals `signature_header`, ignoring case.
+
+`PATCH` changes only the members present. `event_id_header` sets or replaces the name, `null` clears
+it and absent keeps it; the "differs from `signature_header`" rule applies to the resulting values.
+A `signature_secret` string replaces the secret,
 `"signature_secret": null` removes it and absent keeps it; changing the header keeps the secret.
 `null` for any other member, unknown members and `status: revoked` are `422`. `updated_at` changes
 only when a stored value actually changes (setting a secret always counts).
@@ -93,7 +109,7 @@ the endpoint unchanged. Any `PATCH` on a revoked endpoint, including `{}`, is `4
 
 Unknown project or endpoint → `404`; malformed id → `422`.
 
-`event_id_header` arrives with `deduplicate-events`. A per-endpoint `max_body_bytes` is a possible
+A per-endpoint `max_body_bytes` is a possible
 future change.
 
 ### Destinations and routes
@@ -174,7 +190,8 @@ the endpoint. Every request creates a delivery: the route is not idempotent. The
 malformed id → `422` (for the destination, `errors[].loc` is `["body", "destination_id"]`);
 disabled destination → `409`.
 
-The `external_event_id` filter arrives with `deduplicate-events`.
+Events carry `external_event_id` (the provider's id, or `null`). The list filter
+`external_event_id` (1–255 characters) is an exact, case-sensitive match.
 
 ### Deliveries
 

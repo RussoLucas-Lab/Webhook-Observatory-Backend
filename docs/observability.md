@@ -22,7 +22,8 @@ Fields:
 | `status`, `http_status`, `duration_ms`, `error_code` | when relevant |
 
 Useful log events: `ingest.accepted`, `ingest.rejected` (reason), `ingest.signature_rejected`
-(reason), `ingest.signature_secret_unreadable`, `delivery.claimed`,
+(reason), `ingest.signature_secret_unreadable`, `ingest.duplicate`,
+`ingest.event_id_unusable` (reason), `delivery.claimed`,
 `delivery.attempt.finished`, `delivery.dead_lettered`, `delivery.retry_scheduled`, `delivery.lease_expired`, `delivery.lease_lost`, `worker.started`, `worker.stopping`.
 
 Never log payloads or secrets (see security.md).

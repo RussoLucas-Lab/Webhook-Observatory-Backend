@@ -45,13 +45,16 @@ sequenceDiagram
     S->>A: POST /ingest/{token}
     A->>DB: find endpoint by sha256(token), status=active
     A->>A: read body with size limit (413)
-    A->>A: filter headers/query, extract external event id
+    A->>A: filter headers/query
     A->>DB: BEGIN; lock endpoint (FOR SHARE), re-check status (404)
     A->>A: verify HMAC on raw bytes (401) if the endpoint has a secret
-    A->>DB: INSERT event; INSERT delivery per active linked destination; COMMIT
+    A->>A: read the external event id, if the endpoint names a header for it
+    A->>DB: INSERT event ON CONFLICT DO NOTHING
     alt duplicate external event id
+        A->>DB: SELECT the stored event; ROLLBACK
         A-->>S: 200 {event_id, status: duplicate}
-    else stored
+    else inserted
+        A->>DB: INSERT delivery per active linked destination; COMMIT
         A-->>S: 202 {event_id, status: accepted}
     end
 ```
@@ -100,7 +103,7 @@ app/
 ├── projects/            # router.py, schemas.py, service.py, models.py
 ├── endpoints/           # same files, plus tokens.py (generation, hashing)
 ├── destinations/        # destinations and endpoint ↔ destination routes
-├── events/              # includes ingest router; signatures.py (HMAC), redaction.py
+├── events/              # includes ingest router; signatures.py (HMAC), dedup.py, redaction.py
 ├── deliveries/          # deliveries and attempts: models, read API, cancel, replay
 └── worker/
     ├── __main__.py      # loop, signals, per-delivery processing

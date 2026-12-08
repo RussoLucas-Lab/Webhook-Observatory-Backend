@@ -9,11 +9,20 @@ from fastapi import Query
 from pydantic import AwareDatetime, BaseModel, BeforeValidator, ConfigDict, IPvAnyAddress
 
 from app.deliveries.schemas import DeliveryRead
+from app.events.dedup import MAX_EVENT_ID_LENGTH
 
 
 class IngestAccepted(BaseModel):
     event_id: UUID
     status: Literal["accepted"] = "accepted"
+    received_at: datetime
+
+
+class IngestDuplicate(BaseModel):
+    """The request repeated a known event id: these are the stored event's id and time."""
+
+    event_id: UUID
+    status: Literal["duplicate"] = "duplicate"
     received_at: datetime
 
 
@@ -25,6 +34,7 @@ class EventSummary(BaseModel):
     id: UUID
     endpoint_id: UUID
     project_id: UUID
+    external_event_id: str | None
     method: str
     content_type: str | None
     body_size: int
@@ -63,6 +73,10 @@ class EventFilters:
 
     endpoint_id: UUID | None = None
     project_id: UUID | None = None
+    # Exact match: "did we receive the provider's `evt_123`?"
+    external_event_id: Annotated[
+        str | None, Query(min_length=1, max_length=MAX_EVENT_ID_LENGTH)
+    ] = None
     # `from` is a Python keyword.
     from_: Annotated[Timestamp | None, Query(alias="from")] = None
     to: Timestamp | None = None
