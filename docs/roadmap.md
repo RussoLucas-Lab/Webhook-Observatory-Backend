@@ -62,9 +62,9 @@ Status legend: ⬜ not started · 🟨 in progress · ✅ archived
 **🎯 V1 demo:** the scenario in product.md (fail → retries → dead letter → fix URL → replay → success).
 
 ### ✅ `verify-signatures`
-- Per-endpoint encrypted HMAC secret + header; verify over raw bytes; `401` on mismatch.
+    - Per-endpoint encrypted HMAC secret + header; verify over raw bytes; `401` on mismatch.
 
-### ⬜ `deduplicate-events`
+### ✅ `deduplicate-events`
 - Per-endpoint `event_id_header`; partial unique index; `200 duplicate` response with existing id.
 
 ## Phase 3 — operation
