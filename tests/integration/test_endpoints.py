@@ -29,6 +29,7 @@ KEYS = {
     "status",
     "signature_header",
     "has_signature_secret",
+    "event_id_header",
     "created_at",
     "updated_at",
     "revoked_at",
@@ -100,6 +101,17 @@ async def test_response_shape(admin_client: AsyncClient) -> None:
     assert body["revoked_at"] is None
     assert body["signature_header"] == "X-Signature"
     assert body["has_signature_secret"] is False
+    assert body["event_id_header"] is None
+
+
+async def test_response_shape_with_an_event_id_header(admin_client: AsyncClient) -> None:
+    created = await create(admin_client, event_id_header="X-GitHub-Delivery")
+
+    body = await read(admin_client, created)
+
+    assert set(body) == KEYS
+    assert body["event_id_header"] == "X-GitHub-Delivery"
+    assert await listed(admin_client, created["project_id"]) == [body]
 
 
 async def test_response_shape_with_a_signature_secret(admin_client: AsyncClient) -> None:
@@ -136,6 +148,17 @@ async def test_create_returns_token_and_ingest_url(admin_client: AsyncClient) ->
     assert body["token_prefix"] == body["token"][:8]
     assert body["signature_header"] == "X-Signature"
     assert body["has_signature_secret"] is False
+    assert body["event_id_header"] is None
+
+
+@pytest.mark.parametrize("header", ["X-GitHub-Delivery", None, "h" * 100])
+async def test_create_with_an_event_id_header(
+    admin_client: AsyncClient, header: str | None
+) -> None:
+    body = await create(admin_client, event_id_header=header)
+
+    assert set(body) == KEYS | {"token", "ingest_url"}
+    assert body["event_id_header"] == header
 
 
 @pytest.mark.parametrize(
@@ -241,6 +264,26 @@ async def test_create_with_malformed_project_id(admin_client: AsyncClient) -> No
         ({"name": "Stripe", "signature_header": "X-Sig\n"}, "signature_header"),
         ({"name": "Stripe", "signature_header": None}, "signature_header"),
         ({"name": "Stripe", "signature_header": "h" * 101}, "signature_header"),
+        ({"name": "Stripe", "event_id_header": ""}, "event_id_header"),
+        ({"name": "Stripe", "event_id_header": "X Event Id"}, "event_id_header"),
+        ({"name": "Stripe", "event_id_header": "X-Event-Id:"}, "event_id_header"),
+        ({"name": "Stripe", "event_id_header": 12345}, "event_id_header"),
+        ({"name": "Stripe", "event_id_header": "h" * 101}, "event_id_header"),
+        ({"name": "Stripe", "event_id_header": "Authorization"}, "event_id_header"),
+        ({"name": "Stripe", "event_id_header": "cookie"}, "event_id_header"),
+        ({"name": "Stripe", "event_id_header": "X-Api-Key"}, "event_id_header"),
+        ({"name": "Stripe", "event_id_header": "X-Webhook-Token"}, "event_id_header"),
+        ({"name": "Stripe", "event_id_header": "X_Client_Secret"}, "event_id_header"),
+        ({"name": "Stripe", "event_id_header": "X-Session-Id"}, "event_id_header"),
+        ({"name": "Stripe", "event_id_header": "x-signature"}, "event_id_header"),
+        (
+            {
+                "name": "GitHub",
+                "signature_header": "X-Hub-Signature-256",
+                "event_id_header": "X-Hub-Signature-256",
+            },
+            "event_id_header",
+        ),
     ],
 )
 async def test_invalid_create_stores_nothing(
@@ -509,6 +552,7 @@ async def test_disable_and_re_enable(admin_client: AsyncClient) -> None:
         {},
         {"name": "Stripe", "status": "active", "signature_header": "X-Signature"},
         {"signature_secret": None},
+        {"event_id_header": None},
     ],
 )
 async def test_patch_without_changes_is_a_no_op(
@@ -538,6 +582,9 @@ async def test_patch_without_changes_is_a_no_op(
         ({"signature_secret": ""}, "signature_secret"),
         ({"name": "Renamed", "signature_secret": "bad\x00secret"}, "signature_secret"),
         ({"has_signature_secret": False}, "has_signature_secret"),
+        ({"event_id_header": ""}, "event_id_header"),
+        ({"event_id_header": "Bad Name"}, "event_id_header"),
+        ({"name": "Renamed", "event_id_header": "X-Auth-Token"}, "event_id_header"),
     ],
 )
 async def test_invalid_patch_changes_nothing(
@@ -622,6 +669,107 @@ async def test_revoked_endpoint_signature_settings_are_frozen(
 
     assert await read(admin_client, created) == revoked
     assert revoked["has_signature_secret"] is True
+
+
+async def test_set_change_and_clear_the_event_id_header(admin_client: AsyncClient) -> None:
+    created = await create(
+        admin_client, signature_secret=SECRET, signature_header="X-Hub-Signature-256"
+    )
+
+    first = (await patch(admin_client, created, {"event_id_header": "X-Event-Id"})).json()
+    second = (await patch(admin_client, created, {"event_id_header": "Webhook-Id"})).json()
+    third = (await patch(admin_client, created, {"event_id_header": None})).json()
+
+    assert [e["event_id_header"] for e in (first, second, third)] == [
+        "X-Event-Id",
+        "Webhook-Id",
+        None,
+    ]
+    assert updated_at(created) < updated_at(first) < updated_at(second) < updated_at(third)
+    for endpoint in (first, second, third):
+        assert endpoint["has_signature_secret"] is True
+        assert endpoint["signature_header"] == "X-Hub-Signature-256"
+
+
+async def test_other_changes_keep_the_event_id_header(admin_client: AsyncClient) -> None:
+    created = await create(admin_client, event_id_header="X-Event-Id")
+
+    renamed = await patch(admin_client, created, {"name": "Renamed"})
+    secret = await patch(admin_client, created, {"signature_secret": SECRET})
+
+    assert renamed.json()["event_id_header"] == "X-Event-Id"
+    assert secret.json()["event_id_header"] == "X-Event-Id"
+
+
+async def test_same_event_id_header_is_a_no_op(admin_client: AsyncClient) -> None:
+    created = await create(admin_client, event_id_header="X-Event-Id")
+    before = await read(admin_client, created)
+
+    response = await patch(admin_client, created, {"event_id_header": "X-Event-Id"})
+
+    assert response.status_code == 200
+    assert response.json() == before
+
+
+@pytest.mark.parametrize(
+    ("stored", "body", "field"),
+    [
+        (
+            {"signature_header": "X-Hub-Signature-256"},
+            {"event_id_header": "x-hub-signature-256"},
+            "event_id_header",
+        ),
+        (
+            {"event_id_header": "Webhook-Id"},
+            {"signature_header": "webhook-id"},
+            "signature_header",
+        ),
+        ({}, {"event_id_header": "X-Same", "signature_header": "x-same"}, "event_id_header"),
+    ],
+    ids=["to-stored-signature-header", "to-stored-event-id-header", "both-sent"],
+)
+async def test_patch_cannot_make_the_two_headers_equal(
+    admin_client: AsyncClient,
+    stored: dict[str, Any],
+    body: dict[str, Any],
+    field: str,
+) -> None:
+    created = await create(admin_client, **stored)
+    before = await read(admin_client, created)
+
+    response = await patch(admin_client, created, body)
+
+    assert_problem(response, 422, field)
+    assert await read(admin_client, created) == before
+
+
+async def test_both_headers_can_be_swapped_in_one_request(admin_client: AsyncClient) -> None:
+    created = await create(
+        admin_client, event_id_header="Webhook-Id", signature_header="Webhook-Signature"
+    )
+
+    response = await patch(
+        admin_client,
+        created,
+        {"event_id_header": "X-Event-Id", "signature_header": "Webhook-Id"},
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["event_id_header"] == "X-Event-Id"
+    assert response.json()["signature_header"] == "Webhook-Id"
+
+
+@pytest.mark.parametrize("header", [None, "Webhook-Id"])
+async def test_revoked_endpoint_event_id_header_is_frozen(
+    admin_client: AsyncClient, header: str | None
+) -> None:
+    created = await create(admin_client, event_id_header="X-Event-Id")
+    revoked = (await revoke(admin_client, created)).json()
+
+    assert_problem(await patch(admin_client, created, {"event_id_header": header}), 409)
+
+    assert await read(admin_client, created) == revoked
+    assert revoked["event_id_header"] == "X-Event-Id"
 
 
 async def test_patch_unknown_endpoint(admin_client: AsyncClient) -> None:

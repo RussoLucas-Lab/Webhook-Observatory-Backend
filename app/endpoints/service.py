@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.crypto import encrypt_secret
 from app.endpoints.models import EndpointStatus, IngestEndpoint
-from app.endpoints.schemas import EndpointCreate, EndpointRead, EndpointUpdate
+from app.endpoints.schemas import EndpointCreate, EndpointRead, EndpointUpdate, same_header
 from app.endpoints.tokens import generate_token, hash_token, token_prefix
 from app.pagination import Cursor, Page, PageParams, build_page, paginate
 from app.projects.models import Project
@@ -20,6 +20,10 @@ class ProjectNotFound(Exception):
 
 class EndpointRevoked(Exception):
     pass
+
+
+class SameHeader(Exception):
+    """`event_id_header` and `signature_header` would name the same header."""
 
 
 async def _require_project(session: AsyncSession, project_id: UUID) -> None:
@@ -55,6 +59,7 @@ async def create(
         token_prefix=token_prefix(token),
         signature_secret_encrypted=_encrypted(data.signature_secret),
         signature_header=data.signature_header,
+        event_id_header=data.event_id_header,
     )
     session.add(endpoint)
     await session.commit()
@@ -100,6 +105,13 @@ async def update(
         ).items()
         if getattr(endpoint, field) != value
     }
+    # Judged on the values the row would have: one of the two may only exist in the database.
+    # The row lock keeps a concurrent PATCH from changing the other one in between.
+    if same_header(
+        changes.get("event_id_header", endpoint.event_id_header),
+        changes.get("signature_header", endpoint.signature_header),
+    ):
+        raise SameHeader
     # A new secret always counts as a change: comparing would mean decrypting the old one, and
     # equal secrets give different ciphertexts. Removing an absent secret changes nothing.
     if "signature_secret" in data.model_fields_set and (

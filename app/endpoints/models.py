@@ -38,6 +38,8 @@ class IngestEndpoint(Base):
     # Encrypted, not hashed: checking an HMAC needs the secret itself. Null = no verification.
     signature_secret_encrypted: Mapped[bytes | None] = mapped_column(LargeBinary)
     signature_header: Mapped[str] = mapped_column(String(100), server_default="X-Signature")
+    # Which request header carries the provider's event id. Null = no deduplication.
+    event_id_header: Mapped[str | None] = mapped_column(String(100))
     status: Mapped[EndpointStatus] = mapped_column(
         # values_callable: store 'active', not the Python member name 'ACTIVE'.
         Enum(

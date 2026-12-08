@@ -8,12 +8,19 @@ from typing import Annotated, Any
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi.exceptions import RequestValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import get_session
 from app.endpoints import service
 from app.endpoints.models import IngestEndpoint
-from app.endpoints.schemas import EndpointCreate, EndpointCreated, EndpointRead, EndpointUpdate
+from app.endpoints.schemas import (
+    SAME_HEADER_MESSAGE,
+    EndpointCreate,
+    EndpointCreated,
+    EndpointRead,
+    EndpointUpdate,
+)
 from app.pagination import Page, PageQuery
 
 project_endpoints_router = APIRouter(prefix="/projects/{project_id}/endpoints", tags=["endpoints"])
@@ -76,6 +83,12 @@ async def update_endpoint(endpoint_id: UUID, data: EndpointUpdate, session: Sess
         return _found(await service.update(session, endpoint_id, data))
     except service.EndpointRevoked:
         raise HTTPException(409, "Endpoint is revoked and cannot be changed.") from None
+    except service.SameHeader:
+        # The shape of any other validation error, pointing at what the client sent.
+        sent = "event_id_header" in data.model_fields_set
+        field = "event_id_header" if sent else "signature_header"
+        error = {"type": "value_error", "loc": ("body", field), "msg": SAME_HEADER_MESSAGE}
+        raise RequestValidationError([error]) from None
 
 
 @endpoints_router.post("/{endpoint_id}/revoke", response_model=EndpointRead)

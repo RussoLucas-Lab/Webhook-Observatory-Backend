@@ -7,7 +7,7 @@
 | **Project** | Groups ingest endpoints and destinations. Top-level resource (no workspaces). |
 | **Ingest endpoint** | A unique URL `/ingest/{token}` that accepts webhooks for a project. Has a status and optional HMAC/dedup settings. |
 | **Ingest token** | High-entropy random secret in the ingest URL. Stored only as a SHA-256 hash. |
-| **Event** | One accepted inbound request. Immutable once stored. |
+| **Event** | One accepted inbound request. Immutable once stored. A duplicate request is not an event. |
 | **Destination** | An HTTP URL that receives forwarded events. Belongs to a project. |
 | **Route (link)** | Association endpoint ↔ destination. Decides where new events go. |
 | **Delivery** | The logical job "send event E to destination D". Has a state and many attempts. |
@@ -21,7 +21,7 @@
 1. An accepted event is **immutable**. Replays create new deliveries; nothing rewrites the event.
 2. `202 Accepted` is returned **only after** the transaction storing the event (and its deliveries) commits.
 3. Each (event, active linked destination) produces exactly one automatic delivery at ingest time.
-   Replays are extra deliveries and don't count here.
+   Replays are extra deliveries and don't count here. A duplicate request creates none.
 4. A delivery has many attempts but **at most one in flight** at a time (enforced by the lease).
 5. Automatic attempts follow the destination's policy, **snapshotted** on the delivery at creation
    (`max_attempts`), so later edits to the destination don't change in-flight deliveries.
