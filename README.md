@@ -4,8 +4,9 @@ Receives webhooks on unique URLs, stores them for inspection and forwards them t
 destinations with retries, a dead-letter state and manual replay. This repository holds the REST
 API and the worker.
 
-Current state: the foundation only (`GET /health`, database, migrations, worker placeholder). See
-[docs/roadmap.md](docs/roadmap.md).
+Current state: projects, ingest endpoints, event capture and inspection, destinations, background
+delivery with retries and dead letter, cancel and replay. Signature verification and deduplication
+are not implemented yet. See [docs/roadmap.md](docs/roadmap.md).
 
 ## Run locally
 
@@ -20,6 +21,20 @@ curl.exe localhost:8000/health        # {"status":"ok"}
 
 - API docs: http://localhost:8000/docs
 - Demo destination (go-httpbin): http://localhost:8080
+
+## Demo
+
+With the stack running and migrated:
+
+```powershell
+Get-Content scripts/v1_demo.py | docker compose exec -T api python -
+```
+
+It plays the [demo scenario](docs/product.md#demo-scenario) against the `httpbin` container: the
+delivery fails with `500`, is retried with growing delays, ends in `dead_letter`, and after the
+destination URL is fixed a replay succeeds. It takes about 90 seconds with the retry settings of
+`.env.example`, needs `ALLOW_PRIVATE_DESTINATIONS=true` (local only) and creates a new
+`Demo Payments` project on each run. The script never prints the admin key or the ingest token.
 
 ## Everyday commands
 
