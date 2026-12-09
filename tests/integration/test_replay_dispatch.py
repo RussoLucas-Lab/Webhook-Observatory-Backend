@@ -327,5 +327,7 @@ async def test_replay_logs_hold_no_secrets(
 
     assert "delivery.replay_created" in caplog.text
     assert "delivery.succeeded" in caplog.text
+    # Attributes too: values passed in `extra=` are not part of `caplog.text`.
+    logged = "\n".join(f"{r.getMessage()} {r.__dict__}" for r in caplog.records)
     for secret in ("dest-secret-123", "url-token-777", "payload-marker-555"):
-        assert secret not in caplog.text
+        assert secret not in logged

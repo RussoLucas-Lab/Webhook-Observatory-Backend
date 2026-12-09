@@ -58,7 +58,7 @@ async def _check_url(url: str, settings: Settings) -> None:
         )
     except UrlRejected as exc:
         # The reason code only: the URL may carry a token.
-        logger.info("destination.url_rejected reason=%s", exc.reason)
+        logger.info("destination.url_rejected", extra={"reason": exc.reason})
         raise
 
 

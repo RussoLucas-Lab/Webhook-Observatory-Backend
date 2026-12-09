@@ -474,7 +474,8 @@ async def test_unreadable_secret_fails_closed_until_re_entered(
     assert_problem(response, 500)
     assert response.json()["instance"] == "/ingest/[REDACTED]"
     assert await count_events(app) == 0
-    assert f"ingest.signature_secret_unreadable endpoint_id={endpoint['id']}" in caplog.messages
+    [record] = [r for r in caplog.records if r.getMessage() == "ingest.signature_secret_unreadable"]
+    assert str(record.endpoint_id) == endpoint["id"]
 
     await patch(admin_client, endpoint, signature_secret=SECRET)
     repaired = await client.post(url(endpoint), content=BODY, headers=signed())
@@ -518,8 +519,8 @@ async def test_nothing_sensitive_is_logged(
     for value in (secret, "deadbeef", sign(secret, BODY), endpoint["token"]):
         assert value not in logged
     rejections = [r for r in records if r.getMessage().startswith("ingest.signature_rejected")]
-    assert [(r.levelno, r.getMessage()) for r in rejections] == [
-        (logging.INFO, f"ingest.signature_rejected endpoint_id={endpoint['id']} reason=mismatch")
+    assert [(r.levelno, r.getMessage(), str(r.endpoint_id), r.reason) for r in rejections] == [
+        (logging.INFO, "ingest.signature_rejected", endpoint["id"], "mismatch")
     ]
 
 

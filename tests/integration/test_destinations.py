@@ -270,6 +270,8 @@ async def test_auth_value_is_not_logged(
     admin_client: AsyncClient, caplog: pytest.LogCaptureFixture
 ) -> None:
     caplog.set_level(logging.DEBUG)
+    # The app caps this logger. Here it is the test client's, and proves capture works.
+    caplog.set_level(logging.DEBUG, logger="httpx")
 
     destination = await create(admin_client, auth_header=auth())
     response = await admin_client.patch(

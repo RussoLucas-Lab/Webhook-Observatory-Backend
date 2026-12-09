@@ -110,7 +110,7 @@ def _verify_signature(
         secret = decrypt_secret(secret_encrypted)
     except InvalidToken:
         # Fail closed: accepting would silently turn verification off.
-        logger.error("ingest.signature_secret_unreadable endpoint_id=%s", endpoint_id)
+        logger.error("ingest.signature_secret_unreadable", extra={"endpoint_id": endpoint_id})
         raise SignatureSecretUnreadable from None
     wanted = header.lower().encode()
     values = [value for name, value in raw_headers if name.lower() == wanted]
@@ -122,7 +122,7 @@ def _verify_signature(
         reason = "mismatch"
     else:
         return
-    logger.info("ingest.signature_rejected endpoint_id=%s reason=%s", endpoint_id, reason)
+    logger.info("ingest.signature_rejected", extra={"endpoint_id": endpoint_id, "reason": reason})
     raise SignatureRejected
 
 
@@ -132,7 +132,9 @@ def _read_event_id(
     """The id to deduplicate on. The log gets a reason code, never the sender's value."""
     reason = dedup.unusable_reason(header, raw_headers)
     if reason is not None:
-        logger.info("ingest.event_id_unusable endpoint_id=%s reason=%s", endpoint_id, reason)
+        logger.info(
+            "ingest.event_id_unusable", extra={"endpoint_id": endpoint_id, "reason": reason}
+        )
     return dedup.external_event_id(header, raw_headers)
 
 
@@ -248,7 +250,8 @@ async def store_event(
             # Nothing was written: this just releases the row lock.
             await session.rollback()
             logger.info(
-                "ingest.duplicate endpoint_id=%s event_id=%s", event.endpoint_id, duplicate.id
+                "ingest.duplicate",
+                extra={"endpoint_id": event.endpoint_id, "event_id": duplicate.id},
             )
             return duplicate
     raise RuntimeError("an event conflicted with a stored one that cannot be found")

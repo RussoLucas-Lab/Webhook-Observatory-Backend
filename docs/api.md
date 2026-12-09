@@ -12,8 +12,22 @@ This file lists the intended surface; the exact behavior is defined in `openspec
 | `/health` | None |
 
 Missing/invalid admin key → `401` problem+json with `WWW-Authenticate: Bearer`. The response is the
-same whether the header is missing, uses another scheme or carries a wrong key. The `Bearer` scheme
-name is case-insensitive.
+same whether the header is missing, uses another scheme or carries a wrong key (only
+[`X-Request-ID`](#request-id) differs, as on any two responses). The `Bearer` scheme name is
+case-insensitive.
+
+## Request id
+
+Every response of every route, errors included, has one `X-Request-ID` header, and the log records of
+that request carry the same value as `request_id`.
+
+- A request may send its own `X-Request-ID`: one header of 1–64 characters of `A-Z a-z 0-9 . _ -`
+  is reused. Anything else is ignored and a UUID is generated; the request is never rejected for it.
+- It is not in any response body, not stored, and not sent to destinations. A webhook sender's
+  `X-Request-Id` is still stored with the event's headers.
+- With CORS enabled, browsers may send it and read it (`Access-Control-Expose-Headers`). Exception:
+  the `500` of an unhandled error has no CORS headers at all, so a browser cannot read that response
+  or its id (the header is there for other clients). Fixing this is a possible future change.
 
 ## Public ingest
 

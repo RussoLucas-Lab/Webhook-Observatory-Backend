@@ -53,7 +53,13 @@ async def test_every_failure_gets_the_same_401(client: AsyncClient, settings: Se
     for response in responses:
         assert_unauthorized(response)
     assert len({response.content for response in responses}) == 1
-    assert len({tuple(sorted(response.headers.items())) for response in responses}) == 1
+    # `X-Request-ID` names the request, not the failure: it is the one header allowed to differ.
+    assert all(response.headers["x-request-id"] for response in responses)
+    headers_without_id = {
+        tuple(sorted((k, v) for k, v in response.headers.items() if k != "x-request-id"))
+        for response in responses
+    }
+    assert len(headers_without_id) == 1
 
 
 async def test_every_admin_route_is_protected(app: FastAPI, client: AsyncClient) -> None:
@@ -82,6 +88,8 @@ async def test_keys_are_not_logged(
 ) -> None:
     key = admin_key(settings)
     caplog.set_level(logging.DEBUG)
+    # The app caps this logger. Here it is the test client's, and proves capture works.
+    caplog.set_level(logging.DEBUG, logger="httpx")
 
     await client.get(PROJECTS, headers={"Authorization": f"Bearer {key}"})
     await client.get(PROJECTS, headers={"Authorization": f"Bearer {WRONG_KEY}"})

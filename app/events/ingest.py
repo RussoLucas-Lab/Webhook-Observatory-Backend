@@ -4,8 +4,10 @@ Mounted at the application root, apart from `router.py`, so that a public route 
 the admin API by accident (or the other way round).
 """
 
+import logging
 from ipaddress import ip_address
 from typing import Annotated
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
@@ -19,13 +21,22 @@ from app.events.models import Event
 from app.events.redaction import filter_headers, filter_query
 from app.events.schemas import IngestAccepted, IngestDuplicate
 
+logger = logging.getLogger(__name__)
+
 router = APIRouter(tags=["ingest"])
 
 Session = Annotated[AsyncSession, Depends(get_session)]
 
 
+def _log_rejected(reason: str, endpoint_id: UUID | None = None) -> None:
+    # Ids and a reason code only: never the token, the path, a header or the body.
+    logger.info("ingest.rejected", extra={"reason": reason, "endpoint_id": endpoint_id})
+
+
 def _not_found() -> HTTPException:
-    # One answer for unknown, disabled and revoked: a sender cannot tell them apart.
+    # One answer for unknown, disabled and revoked: a sender cannot tell them apart. The log line
+    # does not tell them apart either, so it names no endpoint.
+    _log_rejected("not_found")
     return HTTPException(404, "Not Found")
 
 
@@ -100,7 +111,12 @@ async def ingest(token: str, request: Request, session: Session) -> IngestAccept
         raise _not_found()
 
     # No transaction is open while we wait for the sender.
-    body = await _read_body(request, request.app.state.settings.max_ingest_body_bytes)
+    try:
+        body = await _read_body(request, request.app.state.settings.max_ingest_body_bytes)
+    except HTTPException:
+        # The only one it raises: 413.
+        _log_rejected("too_large", endpoint_id)
+        raise
 
     event = Event(
         endpoint_id=endpoint_id,
@@ -128,5 +144,6 @@ async def ingest(token: str, request: Request, session: Session) -> IngestAccept
         # retrying. Not 202: nothing was queued by this request.
         duplicate = IngestDuplicate(event_id=stored.id, received_at=stored.received_at)
         return JSONResponse(duplicate.model_dump(mode="json"), status_code=200)
-    # Only reached after the commit.
+    # Only reached after the commit: the log never claims an event the database does not hold.
+    logger.info("ingest.accepted", extra={"endpoint_id": endpoint_id, "event_id": stored.id})
     return IngestAccepted(event_id=stored.id, received_at=stored.received_at)

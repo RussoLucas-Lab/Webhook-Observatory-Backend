@@ -1,8 +1,11 @@
 import asyncio
+import io
+import json
 import logging
 import os
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator, Callable, Iterator
 from pathlib import Path
+from typing import Any
 
 # `app.main` builds an application at import time, so settings must be loadable before any test
 # module imports it. The placeholder points at a closed port: nothing can be touched by accident.
@@ -19,8 +22,10 @@ from httpx import ASGITransport, AsyncClient
 from sqlalchemy import text
 from sqlalchemy.engine import make_url
 
+from app import logging_config
 from app.config import Settings
 from app.db import Base
+from app.logging_config import JsonFormatter
 from app.main import create_app
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -34,6 +39,76 @@ def restore_http_log_levels() -> Iterator[None]:
     yield
     for logger, level in zip(loggers, levels, strict=True):
         logger.setLevel(level)
+
+
+@pytest.fixture(autouse=True)
+def restore_logging() -> Iterator[None]:
+    """`create_app` and `configure_logging` change process-wide logging: undo it between tests."""
+    root = logging.getLogger()
+    uvicorn_loggers = [
+        logging.getLogger(name) for name in ("uvicorn", "uvicorn.error", "uvicorn.access")
+    ]
+
+    def app_handlers() -> list[logging.Handler]:
+        # Only ours: pytest adds and removes its own root handlers around each test phase.
+        return [h for h in root.handlers if isinstance(h, logging_config._AppHandler)]
+
+    root_level = root.level
+    handlers = app_handlers()
+    saved = [(lg, lg.handlers[:], lg.propagate, lg.level) for lg in uvicorn_loggers]
+    yield
+    root.setLevel(root_level)
+    for handler in app_handlers():
+        root.removeHandler(handler)
+    for handler in handlers:
+        root.addHandler(handler)
+    for uvicorn_logger, own_handlers, propagate, level in saved:
+        uvicorn_logger.handlers[:] = own_handlers
+        uvicorn_logger.propagate = propagate
+        uvicorn_logger.setLevel(level)
+
+
+class LogLines:
+    """What the JSON output holds. Call it for the parsed records; `text` is the raw output."""
+
+    def __init__(self, buffer: io.StringIO) -> None:
+        self._buffer = buffer
+
+    def __call__(self, message: str | None = None) -> list[dict[str, Any]]:
+        records = [json.loads(line) for line in self.text.splitlines()]
+        return [r for r in records if message is None or r["message"] == message]
+
+    @property
+    def text(self) -> str:
+        return self._buffer.getvalue()
+
+
+@pytest.fixture
+def log_lines() -> Iterator[Callable[..., LogLines]]:
+    """Capture what an operator would read: `lines = log_lines(logging.DEBUG, "worker")`.
+
+    Unlike `caplog` it goes through `JsonFormatter`, so it also sees the bound context. A call
+    rather than a ready capture, because `create_app` (in the `app` fixture) sets the root level:
+    the level asked for here must be applied after that.
+    """
+    root = logging.getLogger()
+    root_level = root.level
+    attached: list[logging.Handler] = []
+
+    def capture(level: int = logging.INFO, service: str = "api") -> LogLines:
+        buffer = io.StringIO()
+        handler = logging.StreamHandler(buffer)
+        handler.setFormatter(JsonFormatter(service))
+        handler.setLevel(level)
+        root.addHandler(handler)
+        attached.append(handler)
+        root.setLevel(level)
+        return LogLines(buffer)
+
+    yield capture
+    for handler in attached:
+        root.removeHandler(handler)
+    root.setLevel(root_level)
 
 
 @pytest.fixture(scope="session")
