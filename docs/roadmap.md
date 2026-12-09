@@ -69,7 +69,7 @@ Status legend: ⬜ not started · 🟨 in progress · ✅ archived
 
 ## Phase 3 — operation
 
-### ⬜ `add-structured-logging`
+### ✅ `add-structured-logging`
 - JSON logs, `request_id` middleware, worker context binding, log events listed in observability.md.
 
 ### ⬜ `add-metrics`

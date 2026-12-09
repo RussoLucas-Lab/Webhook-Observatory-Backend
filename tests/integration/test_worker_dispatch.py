@@ -317,9 +317,10 @@ async def test_retried_delivery_logs_hold_no_secrets(
 
     assert "delivery.retry_scheduled" in caplog.text
     assert "delivery.dead_lettered" in caplog.text
-    assert "max_attempts_exhausted" in caplog.text
+    assert "max_attempts_exhausted" in [getattr(r, "reason", None) for r in caplog.records]
+    logged = "\n".join(f"{r.getMessage()} {r.__dict__}" for r in caplog.records)
     for secret in ("dest-secret-123", "url-token-777", "body-marker-555", "retry-marker-888"):
-        assert secret not in caplog.text
+        assert secret not in logged
 
 
 async def _always_done() -> bool:
@@ -568,5 +569,6 @@ async def test_logs_hold_no_secrets(
 
     assert "delivery.succeeded" in caplog.text
     assert "delivery.retry_scheduled" in caplog.text
+    logged = "\n".join(f"{r.getMessage()} {r.__dict__}" for r in caplog.records)
     for secret in ("dest-secret-123", "url-token-777", "body-marker-555", "broken"):
-        assert secret not in caplog.text
+        assert secret not in logged

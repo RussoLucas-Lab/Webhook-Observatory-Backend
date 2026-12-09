@@ -118,8 +118,9 @@ async def test_unhandled_exception_does_not_leak(
     [record] = [r for r in caplog.records if r.name == "app.errors"]
     assert record.levelno == logging.ERROR
     assert record.exc_info is not None
-    assert "/test/boom/{item}" in record.getMessage()
-    assert "path-token" not in record.getMessage()
+    assert record.getMessage() == "request.unhandled_error"
+    assert (record.method, record.route) == ("GET", "/test/boom/{item}")
+    assert "path-token" not in f"{record.getMessage()} {record.__dict__}"
 
 
 @pytest.mark.parametrize(

@@ -43,8 +43,10 @@ async def test_failure_hides_connection_details(
 
     for secret in ("127.0.0.1", "dbuser", "hunter2", "appdb", "refused", "Error"):
         assert secret not in response.text
+    # Attributes too: values passed in `extra=` are not part of `caplog.text`.
+    logged = "\n".join(f"{r.getMessage()} {r.__dict__}" for r in caplog.records)
     for secret in ("dbuser", "hunter2"):
-        assert secret not in caplog.text
+        assert secret not in logged
 
 
 async def test_check_does_not_hang(client: AsyncClient, monkeypatch: pytest.MonkeyPatch) -> None:

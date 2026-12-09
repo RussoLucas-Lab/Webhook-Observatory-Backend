@@ -2,8 +2,9 @@
 
 See ADR-0008 (claim and lease) and ADR-0009 (retries and recovery).
 
-Log lines carry ids and codes only: never a URL, header, body, excerpt or exception text from
-HTTPX (all of which can hold secrets).
+Log records are event names with ids and codes only: never a URL, header, body, excerpt or
+exception text from HTTPX (all of which can hold secrets). Every record of an attempt carries
+`delivery_id`, `event_id` and `attempt_number` (see `app.log_context`).
 """
 
 import asyncio
@@ -19,15 +20,14 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.config import ConfigError, Settings, get_settings
 from app.db import create_engine
 from app.deliveries.models import DeliveryStatus
+from app.log_context import bind_context
+from app.logging_config import configure_logging
 from app.worker.claim import Batch, Job, claim_batch, finish
 from app.worker.results import AttemptResult
 from app.worker.retry import Decision, decide
 from app.worker.sender import build_client, send
 
 logger = logging.getLogger("app.worker")
-
-# At DEBUG they log request lines, URL included.
-_QUIET_LOGGERS = ("httpx", "httpcore")
 
 
 async def _wait_for_stop(stop: asyncio.Event, seconds: float) -> None:
@@ -43,68 +43,74 @@ async def _process(
     settings: Settings,
 ) -> None:
     """Send one claimed delivery and record the result. Never raises."""
-    try:
-        result = await send(client, job, settings)
-    except Exception as exc:
-        # A bug in our own code. The delivery stays `processing` until its lease expires and is
-        # then recovered. The exception type only: its text could hold anything.
-        logger.error("delivery.send_failed delivery_id=%s error=%s", job.delivery_id, type(exc))
-        return
-    # Decided before the transaction opens: it needs no database.
-    decision = decide(
-        result,
-        job.attempt_number,
-        job.max_attempts,
-        base=settings.retry_base_delay_seconds,
-        cap=settings.retry_max_delay_seconds,
-    )
-    try:
-        async with sessionmaker() as session:
-            owned = await finish(session, job, result, decision)
-    except (SQLAlchemyError, OSError):
-        logger.warning("worker.finish_failed delivery_id=%s", job.delivery_id)
-        return
-    _log_result(job, result, decision, owned)
-
-
-def _log_result(job: Job, result: AttemptResult, decision: Decision, owned: bool) -> None:
-    if not owned:
-        logger.warning(
-            "delivery.lease_lost delivery_id=%s attempt=%s", job.delivery_id, job.attempt_number
+    # Bound once for every record of this attempt, whoever writes it. `gather` runs each call in
+    # its own task, with its own copy of the context, so concurrent attempts do not mix.
+    with bind_context(
+        delivery_id=job.delivery_id, event_id=job.event_id, attempt_number=job.attempt_number
+    ):
+        # Written after the claim committed. For a hung attempt it is the only record there is.
+        logger.info("delivery.claimed")
+        try:
+            result = await send(client, job, settings)
+        except Exception as exc:
+            # A bug in our own code. The delivery stays `processing` until its lease expires and
+            # is then recovered. The exception type only: its text could hold anything.
+            logger.error("delivery.send_failed", extra={"error_type": type(exc).__name__})
+            return
+        # Decided before the transaction opens: it needs no database.
+        decision = decide(
+            result,
+            job.attempt_number,
+            job.max_attempts,
+            base=settings.retry_base_delay_seconds,
+            cap=settings.retry_max_delay_seconds,
         )
+        try:
+            async with sessionmaker() as session:
+                owned = await finish(session, job, result, decision)
+        except (SQLAlchemyError, OSError):
+            logger.warning("worker.finish_failed")
+            return
+        _log_result(result, decision, owned)
+
+
+def _log_result(result: AttemptResult, decision: Decision, owned: bool) -> None:
+    """The outcome record. The delivery's ids come from the bound context."""
+    if not owned:
+        logger.warning("delivery.lease_lost")
     elif decision.status == DeliveryStatus.SUCCEEDED:
         logger.info(
-            "delivery.succeeded delivery_id=%s attempt=%s http_status=%s duration_ms=%s",
-            job.delivery_id,
-            job.attempt_number,
-            result.http_status,
-            result.duration_ms,
+            "delivery.succeeded",
+            extra={"http_status": result.http_status, "duration_ms": result.duration_ms},
         )
     elif decision.status == DeliveryStatus.RETRY_SCHEDULED:
         logger.info(
-            "delivery.retry_scheduled delivery_id=%s attempt=%s error_code=%s delay_seconds=%.1f",
-            job.delivery_id,
-            job.attempt_number,
-            result.error_code,
-            decision.delay_seconds,
+            "delivery.retry_scheduled",
+            extra={
+                "error_code": result.error_code,
+                # `None` (no response received) is left out of the line.
+                "http_status": result.http_status,
+                "delay_seconds": round(decision.delay_seconds, 1),
+            },
         )
     else:
         logger.info(
-            "delivery.dead_lettered delivery_id=%s attempt=%s reason=%s error_code=%s",
-            job.delivery_id,
-            job.attempt_number,
-            decision.dead_letter_reason,
-            result.error_code,
+            "delivery.dead_lettered",
+            extra={
+                "reason": decision.dead_letter_reason,
+                "error_code": result.error_code,
+                "http_status": result.http_status,
+            },
         )
 
 
 async def run(settings: Settings, stop: asyncio.Event) -> None:
-    for name in _QUIET_LOGGERS:
-        logging.getLogger(name).setLevel(logging.WARNING)
     logger.info(
-        "worker.started poll_interval=%s batch_size=%s",
-        settings.worker_poll_interval_seconds,
-        settings.worker_batch_size,
+        "worker.started",
+        extra={
+            "poll_interval_seconds": settings.worker_poll_interval_seconds,
+            "batch_size": settings.worker_batch_size,
+        },
     )
     engine = create_engine(settings)
     # expire_on_commit=False: expired attributes would lazy-load outside an await.
@@ -121,11 +127,15 @@ async def run(settings: Settings, stop: asyncio.Event) -> None:
                     logger.warning("worker.claim_failed")
                     batch = Batch([], [])
                 for recovered in batch.recovered:
+                    # Another worker's abandoned attempt: its ids are passed explicitly.
                     logger.warning(
-                        "delivery.lease_expired delivery_id=%s attempt=%s status=%s",
-                        recovered.delivery_id,
-                        recovered.attempt_number,
-                        recovered.status,
+                        "delivery.lease_expired",
+                        extra={
+                            "delivery_id": recovered.delivery_id,
+                            "event_id": recovered.event_id,
+                            "attempt_number": recovered.attempt_number,
+                            "status": recovered.status,
+                        },
                     )
                 jobs = batch.jobs
                 if jobs:
@@ -163,7 +173,7 @@ def main() -> int:
     except ConfigError as exc:
         print(exc, file=sys.stderr)
         return 1
-    logging.basicConfig(level=settings.log_level)
+    configure_logging(settings, "worker")
     asyncio.run(_serve(settings))
     return 0
 

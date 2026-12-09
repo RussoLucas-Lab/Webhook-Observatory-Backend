@@ -33,8 +33,8 @@ async def test_starts_and_keeps_running(
     task = asyncio.create_task(run(settings, stop))
     await asyncio.sleep(0.3)
 
-    assert "worker.started" in caplog.text
-    assert "batch_size=10" in caplog.text
+    [started] = [r for r in caplog.records if r.getMessage() == "worker.started"]
+    assert (started.batch_size, started.poll_interval_seconds) == (10, 60)
     # The database is unreachable: the claim fails, is logged, and the worker keeps running.
     assert "worker.claim_failed" in caplog.text
     assert not task.done()

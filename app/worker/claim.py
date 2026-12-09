@@ -80,7 +80,7 @@ _RECOVER_EXPIRED = text(
         updated_at = now()
     FROM expired e
     WHERE d.id = e.id
-    RETURNING d.id, d.attempt_count, d.status
+    RETURNING d.id, d.event_id, d.attempt_count, d.status
     """
 )
 
@@ -107,6 +107,7 @@ class Recovered:
     """A delivery taken back from an expired lease."""
 
     delivery_id: uuid.UUID
+    event_id: uuid.UUID
     attempt_number: int
     status: DeliveryStatus  # retry_scheduled | dead_letter
 
@@ -128,7 +129,10 @@ async def recover_expired(session: AsyncSession) -> list[Recovered]:
             "exhausted_reason": REASON_MAX_ATTEMPTS_EXHAUSTED,
         },
     )
-    return [Recovered(row.id, row.attempt_count, DeliveryStatus(row.status)) for row in rows]
+    return [
+        Recovered(row.id, row.event_id, row.attempt_count, DeliveryStatus(row.status))
+        for row in rows
+    ]
 
 
 async def claim_in_transaction(session: AsyncSession, batch_size: int, lease_seconds: int) -> Batch:

@@ -89,10 +89,12 @@ async def replay(session: AsyncSession, event_id: UUID, destination_id: UUID) ->
     await session.commit()
     await session.refresh(delivery)
     logger.info(
-        "delivery.replay_created delivery_id=%s event_id=%s destination_id=%s",
-        delivery.id,
-        event_id,
-        destination_id,
+        "delivery.replay_created",
+        extra={
+            "delivery_id": delivery.id,
+            "event_id": event_id,
+            "destination_id": destination_id,
+        },
     )
     return DeliveryRead.model_validate(delivery)
 

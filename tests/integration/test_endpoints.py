@@ -335,6 +335,8 @@ async def test_token_is_not_logged(
 ) -> None:
     project_id = await create_project(admin_client)
     caplog.set_level(logging.DEBUG)
+    # The app caps this logger. Here it is the test client's, and proves capture works.
+    caplog.set_level(logging.DEBUG, logger="httpx")
 
     created = await create(admin_client, project_id)
 
@@ -392,6 +394,8 @@ async def test_secret_is_not_logged(
 ) -> None:
     project_id = await create_project(admin_client)
     caplog.set_level(logging.DEBUG)
+    # The app caps this logger. Here it is the test client's, and proves capture works.
+    caplog.set_level(logging.DEBUG, logger="httpx")
 
     created = await create(admin_client, project_id, signature_secret=SECRET)
     await patch(admin_client, created, {"signature_secret": "whsec-n3w-s3cr3t"})

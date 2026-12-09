@@ -28,6 +28,18 @@ tests/
 - Worker tests call the claim/finish functions directly; concurrency tests open two sessions and
   assert each delivery is claimed once.
 
+## Asserting on logs
+
+- `caplog` (pytest) captures `LogRecord`s. Our values are record attributes, not message text, so
+  compare `record.getMessage()` with the event name and read attributes. A leak check must search
+  `record.__dict__`, not only `caplog.text`.
+- `log_lines` (`tests/conftest.py`) captures what is really written: `lines = log_lines(level,
+  service)`, then `lines("ingest.accepted")` for parsed records and `lines.text` for the raw output.
+  Use it for anything about the output: bound context (`request_id`, delivery ids), the fixed field
+  set, JSON types. Call it inside the test, after the app exists.
+- For Uvicorn's own records and for stdout/stderr, `served_app`
+  (`tests/integration/server_helpers.py`) runs a real server with `capsys`.
+
 ## What to cover (by area)
 
 | Area | Examples |

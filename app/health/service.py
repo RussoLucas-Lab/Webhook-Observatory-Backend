@@ -36,6 +36,6 @@ async def check_database(engine: AsyncEngine, timeout_seconds: float) -> bool:
 
     if error is not None:
         # Type only: driver messages can contain the host and user.
-        logger.warning("health.database_unavailable error=%s", type(error).__name__)
+        logger.warning("health.database_unavailable", extra={"error_type": type(error).__name__})
         return False
     return True

@@ -1,6 +1,5 @@
 """FastAPI application factory."""
 
-import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
@@ -14,7 +13,8 @@ from app.db import create_engine
 from app.errors import register_exception_handlers
 from app.events.ingest import router as ingest_router
 from app.health.router import router as health_router
-from app.logging_filters import install_access_log_redaction
+from app.logging_config import configure_logging
+from app.request_id import REQUEST_ID_HEADER, RequestIdMiddleware
 
 
 @asynccontextmanager
@@ -31,8 +31,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or get_settings()
-    logging.basicConfig(level=settings.log_level)
-    install_access_log_redaction()
+    # Under Uvicorn this runs after it configured its own loggers, and so overrides them.
+    configure_logging(settings, "api")
 
     app = FastAPI(title="Webhook Observatory", version="0.1.0", lifespan=lifespan)
     app.state.settings = settings
@@ -48,7 +48,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             allow_origins=settings.cors_origins,
             allow_methods=["*"],
             allow_headers=["*"],
+            # Without this a browser hides the header from the frontend's JavaScript.
+            expose_headers=[REQUEST_ID_HEADER],
         )
+    # Added last, so outermost: preflight answers and CORS rejections get an id too.
+    app.add_middleware(RequestIdMiddleware)
 
     return app
 

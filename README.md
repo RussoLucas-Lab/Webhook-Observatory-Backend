@@ -53,6 +53,19 @@ changing anything else (dependencies, `pyproject.toml`, `.env.example`), rebuild
 
 Without Docker, `uv run pytest` runs the unit tests and skips the ones that need PostgreSQL.
 
+## Logs
+
+Both processes write JSON lines. Every API response has an `X-Request-ID`; worker records are found
+by `event_id` / `delivery_id`.
+
+```powershell
+$logs = docker compose logs --no-log-prefix api worker |
+    Where-Object { $_ -like '{*' } | ForEach-Object { $_ | ConvertFrom-Json } | Sort-Object timestamp
+$logs | Where-Object event_id -eq '<event_id>' | Format-Table timestamp, service, message, attempt_number
+```
+
+More examples: [docs/dev-environment.md](docs/dev-environment.md#reading-the-logs).
+
 ## Troubleshooting
 
 **Port 5432 is not available.** A PostgreSQL installed on the host is probably using it. Set

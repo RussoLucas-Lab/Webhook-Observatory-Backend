@@ -96,6 +96,10 @@ app/
 ├── config.py            # Settings (pydantic-settings)
 ├── db.py                # async engine, session dependency, Base
 ├── errors.py            # problem+json helpers
+├── logging_config.py    # JSON formatter, process logging setup (ADR-0012)
+├── log_context.py       # ids bound to the log records of a request or attempt
+├── request_id.py        # X-Request-ID middleware
+├── logging_filters.py   # ingest path redaction in the access log
 ├── auth.py              # admin API key
 ├── pagination.py        # keyset cursor pagination
 ├── crypto.py            # Fernet encryption of stored secrets
@@ -116,6 +120,10 @@ tests/{unit,integration}/
 docs/  openspec/
 compose.yaml  Dockerfile  pyproject.toml  uv.lock  .env.example
 ```
+
+Middleware, outermost first: Starlette's server error handler (unhandled errors → `500`),
+`RequestIdMiddleware`, `CORSMiddleware` (only with `CORS_ORIGINS`), then routing. So preflight
+answers get a request id, while the unhandled `500` is built outside both middlewares.
 
 Keep modules flat. Don't create layers (repositories, interfaces) until there is duplication to remove.
 

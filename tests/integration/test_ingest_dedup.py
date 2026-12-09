@@ -145,9 +145,8 @@ async def test_repeated_header_is_stored_without_an_id(
     event = await accepted(response, admin_client)
     assert event["external_event_id"] is None
     assert event["headers"]["x-event-id"] == "evt_1, evt_2"
-    assert (
-        f"ingest.event_id_unusable endpoint_id={endpoint['id']} reason=repeated" in caplog.messages
-    )
+    [record] = [r for r in caplog.records if r.getMessage() == "ingest.event_id_unusable"]
+    assert (str(record.endpoint_id), record.reason) == (endpoint["id"], "repeated")
 
 
 async def test_id_of_maximum_length(client: AsyncClient, admin_client: AsyncClient) -> None:
@@ -583,12 +582,9 @@ async def test_duplicate_is_logged_without_request_data(
     records = [r for r in caplog.records if not r.name.startswith(("httpx", "httpcore"))]
     assert any(r.name == "uvicorn.access" for r in records)
     duplicates = [r for r in records if r.getMessage().startswith("ingest.duplicate")]
-    assert [(r.levelno, r.getMessage()) for r in duplicates] == [
-        (
-            logging.INFO,
-            f"ingest.duplicate endpoint_id={endpoint['id']} event_id={first.json()['event_id']}",
-        )
-    ]
+    assert [
+        (r.levelno, r.getMessage(), str(r.endpoint_id), str(r.event_id)) for r in duplicates
+    ] == [(logging.INFO, "ingest.duplicate", endpoint["id"], first.json()["event_id"])]
     logged = "\n".join(f"{r.getMessage()} {r.__dict__}" for r in records)
     for value in (endpoint["token"], signature, "dup-body-xyz"):
         assert value not in logged

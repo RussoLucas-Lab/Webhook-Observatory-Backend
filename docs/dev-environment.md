@@ -104,6 +104,22 @@ docker compose down -v       # wipe database
 
 Add a dependency: `uv add httpx` (or `uv add --dev respx`), commit `pyproject.toml` + `uv.lock`, rebuild.
 
+## Reading the logs
+
+Both processes write one JSON object per line ([observability.md](observability.md)). In
+PowerShell:
+
+```powershell
+# Parse the lines (the filter skips Compose messages and the --reload supervisor's plain text)
+$logs = docker compose logs --no-log-prefix api worker |
+    Where-Object { $_ -like '{*' } | ForEach-Object { $_ | ConvertFrom-Json } | Sort-Object timestamp
+$logs | Format-Table timestamp, service, level, message, event_id
+# One request, by the X-Request-ID of its response
+$logs | Where-Object request_id -eq 'demo-1' | Format-List
+# The same webhook in both processes
+$logs | Where-Object event_id -eq '<event_id>' | Format-Table timestamp, service, message, attempt_number
+```
+
 ## Try it with curl (PowerShell: use `curl.exe`)
 
 ```powershell

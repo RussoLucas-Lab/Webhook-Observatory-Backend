@@ -124,12 +124,31 @@ start with `true` when `APP_ENV=production`.
 Never log: tokens, admin key, secrets, signature values, auth headers, full bodies.
 Log ids (`event_id`, `delivery_id`, `endpoint_id`) and normalized error codes instead.
 
+Logs are JSON lines (ADR-0012, fields in [observability.md](observability.md#fields)):
+
+- Only a fixed set of member names is written, so a careless `extra={"body": …}` or
+  `extra={"headers": …}` writes nothing. The set checks names, not values: never put a value that
+  came from a request, a response or a secret into one of them.
+- JSON escaping keeps every record on one line, so no value can forge a second one.
+- A client's `X-Request-ID` is echoed and logged, so it is reused only when it is a single value of
+  1–64 `[A-Za-z0-9._-]`; anything else is replaced and not logged. It is a correlation label: never
+  use it for authorisation, and never put a secret in it, since a well-formed value is written as is.
+- Exception text: an unhandled API error logs the stack trace (SQL parameters are hidden by
+  `hide_parameters=True`, and the route template is logged, not the path). The worker's send path
+  and the health check log the class name only: HTTPX and driver messages hold URLs, hosts, users.
+- `httpx` and `httpcore` are capped at `WARNING` in both processes: below that they log URLs.
+
 The ingest token is in the URL path, so:
 
 - problem+json `instance` is `/ingest/[REDACTED]`, also for `//ingest/…`;
 - a trailing slash is `404`, not a redirect that would repeat the token in `Location`;
 - a filter on `uvicorn.access` rewrites ingest paths and drops their query string;
 - Uvicorn runs with `--ws none`: it logs WebSocket upgrade paths outside the access log.
+
+The provider's event id is also in a URL: `GET /api/v1/events?external_event_id=…`. A second filter
+on `uvicorn.access` shows its value as `[REDACTED]` (every occurrence, percent-encoded names
+included) and leaves other parameters as sent. A new sensitive query parameter has to be added to
+that filter (`app/logging_filters.py`).
 
 A reverse proxy in front of the API would need the same redaction in its own logs.
 

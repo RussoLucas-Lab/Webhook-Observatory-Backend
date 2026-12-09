@@ -2,31 +2,90 @@
 
 Start small: good logs first, metrics next, traces as a future learning change.
 
-## Structured logs (first)
+## Structured logs
 
-- JSON lines to stdout (Docker collects them). Library: stdlib `logging` with a JSON formatter
-  (or `structlog` if it stays simple).
-- Every API request gets a `request_id` (from `X-Request-ID` if present, else generated) returned in the
-  response header and bound to all log lines of that request.
-- The worker binds `delivery_id`, `event_id`, `attempt_number` while processing.
+Implemented (ADR-0012). Both processes write **one JSON object per line to stdout**; Docker collects
+it. Library: stdlib `logging` with our own formatter (`app/logging_config.py`) and `contextvars`
+(`app/log_context.py`). The threshold is `LOG_LEVEL`. Uvicorn's records (start-up, errors, access)
+use the same format.
 
-Fields:
+```json
+{"timestamp": "2026-01-15T12:30:00.123Z", "level": "INFO", "service": "worker", "logger": "app.worker",
+ "message": "delivery.succeeded", "event_id": "…", "delivery_id": "…", "attempt_number": 1,
+ "http_status": 200, "duration_ms": 41}
+```
 
-| Field | Example |
+### Fields
+
+Only these are ever written. A value attached to a record under another name is dropped; a member
+without a value is omitted. A new member goes into `app/logging_config.py` and into this table.
+
+| Group | Members |
 |---|---|
-| `timestamp` | `2026-01-15T12:30:00.123Z` |
-| `level` | `INFO` |
-| `service` | `api` / `worker` |
-| `message` | `delivery.attempt.finished` |
-| `request_id`, `endpoint_id`, `event_id`, `delivery_id`, `attempt_number` | when available |
-| `status`, `http_status`, `duration_ms`, `error_code` | when relevant |
+| Base (every record) | `timestamp` (UTC, milliseconds, `Z`), `level`, `service` (`api` / `worker`), `logger`, `message` |
+| Context | `request_id`, `endpoint_id`, `event_id`, `delivery_id`, `attempt_number` |
+| Detail | `destination_id`, `status`, `http_status`, `duration_ms`, `error_code`, `reason`, `error_type`, `delay_seconds`, `method`, `route`, `poll_interval_seconds`, `batch_size` |
+| Failure | `exception` (type, message and stack trace as one string) |
 
-Useful log events: `ingest.accepted`, `ingest.rejected` (reason), `ingest.signature_rejected`
-(reason), `ingest.signature_secret_unreadable`, `ingest.duplicate`,
-`ingest.event_id_unusable` (reason), `delivery.claimed`,
-`delivery.attempt.finished`, `delivery.dead_lettered`, `delivery.retry_scheduled`, `delivery.lease_expired`, `delivery.lease_lost`, `worker.started`, `worker.stopping`.
+For the application's own records `message` is an event name. For third-party records it is their
+formatted text.
+
+### Events
+
+Every record of an API request also has `request_id`. "Delivery context" is `delivery_id`,
+`event_id` and `attempt_number`.
+
+| `message` | Level | Members |
+|---|---|---|
+| `ingest.accepted` | INFO | `endpoint_id`, `event_id` |
+| `ingest.rejected` | INFO | `reason` (`not_found`, `too_large`); `endpoint_id` only for `too_large` |
+| `ingest.signature_rejected` | INFO | `endpoint_id`, `reason` (`missing`, `repeated`, `mismatch`) |
+| `ingest.signature_secret_unreadable` | ERROR | `endpoint_id` |
+| `ingest.duplicate` | INFO | `endpoint_id`, `event_id` (the stored event) |
+| `ingest.event_id_unusable` | INFO | `endpoint_id`, `reason` (`repeated`, `too_long`) |
+| `delivery.replay_created` | INFO | `delivery_id`, `event_id`, `destination_id` |
+| `destination.url_rejected` | INFO | `reason` |
+| `health.database_unavailable` | WARNING | `error_type` |
+| `request.unhandled_error` | ERROR | `method`, `route` (template, never the path), `exception` |
+| `worker.started` | INFO | `poll_interval_seconds`, `batch_size` |
+| `worker.stopping` | INFO | — |
+| `worker.claim_failed` | WARNING | — |
+| `delivery.claimed` | INFO | delivery context |
+| `delivery.succeeded` | INFO | delivery context, `http_status`, `duration_ms` |
+| `delivery.retry_scheduled` | INFO | delivery context, `error_code`, `delay_seconds`, `http_status` if answered |
+| `delivery.dead_lettered` | INFO | delivery context, `reason`, `error_code`, `http_status` if answered |
+| `delivery.lease_lost` | WARNING | delivery context |
+| `delivery.send_failed` | ERROR | delivery context, `error_type` |
+| `worker.finish_failed` | WARNING | delivery context |
+| `delivery.lease_expired` | WARNING | `delivery_id`, `event_id`, `attempt_number` of the abandoned attempt, `status` |
+
+An ingest request handled by the route writes exactly one of the first five (or
+`request.unhandled_error`). A claimed attempt writes `delivery.claimed` and at most one of
+`succeeded`, `retry_scheduled`, `dead_lettered`, `lease_lost`, `finish_failed`. Outcome records are
+written after the commit.
 
 Never log payloads or secrets (see security.md).
+
+### Following one webhook
+
+1. Within the API, by `request_id`: every response has it in `X-Request-ID`, and every record
+   written while the request was handled carries it (the caller may choose it, see api.md).
+2. Across processes, by `event_id`: `ingest.accepted` has `request_id` + `event_id`; every worker
+   record of its deliveries has `event_id` + `delivery_id`. The request id is not stored, so worker
+   records never have it.
+
+How to filter in PowerShell: [dev-environment.md](dev-environment.md#reading-the-logs).
+
+### Known limits
+
+- Plain text, not JSON: the error printed when settings cannot be loaded, the lines of Uvicorn's
+  `--reload` supervisor (local Compose only) and the Alembic command line.
+- The access record of an unhandled `500` has no `request_id`; the `request.unhandled_error` record
+  and the response header do. That response also has no CORS headers.
+- An unhandled error is written twice: ours and Uvicorn's `Exception in ASGI application`.
+- Possible future changes: `LOG_FORMAT=text` for local development, our own access record with
+  route and duration, CORS headers on the unhandled `500`, a non-blocking `QueueHandler`, a worker
+  heartbeat.
 
 ## Metrics (later change)
 
@@ -57,4 +116,5 @@ Only after logs and metrics are useful.
 - `GET /health` → `200 {"status": "ok"}` if the process is up and a `SELECT 1` succeeds.
 - If the database cannot be reached, or does not answer within `HEALTH_DB_TIMEOUT_SECONDS`
   (default 2), it returns `503` `application/problem+json` with no connection details.
-- Worker: logs a heartbeat every N polls; Docker restart policy `unless-stopped`.
+- Worker: Docker restart policy `unless-stopped`. There is no heartbeat record (possible future
+  change).

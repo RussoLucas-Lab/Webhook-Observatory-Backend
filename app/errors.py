@@ -11,6 +11,8 @@ from pydantic import BaseModel
 from starlette.exceptions import HTTPException
 
 from app.ingest_paths import REDACTED_INGEST_PATH, carries_ingest_token
+from app.log_context import bind_context
+from app.request_id import REQUEST_ID_HEADER
 
 logger = logging.getLogger(__name__)
 
@@ -73,8 +75,17 @@ async def _validation_error(request: Request, exc: RequestValidationError) -> JS
 async def _unhandled_error(request: Request, exc: Exception) -> JSONResponse:
     # Log the route template, not the real path: paths can contain tokens.
     route = getattr(request.scope.get("route"), "path", "<unmatched>")
-    logger.exception("Unhandled error on %s %s", request.method, route, exc_info=exc)
-    return problem_response(request, 500, "An unexpected error occurred.")
+    # Starlette calls this handler from outside every user middleware: the request id is no longer
+    # bound, and the response does not pass through `RequestIdMiddleware`. Do both here.
+    request_id: str | None = getattr(request.state, "request_id", None)
+    with bind_context(request_id=request_id):
+        logger.error(
+            "request.unhandled_error",
+            extra={"method": request.method, "route": route},
+            exc_info=exc,
+        )
+    headers = None if request_id is None else {REQUEST_ID_HEADER: request_id}
+    return problem_response(request, 500, "An unexpected error occurred.", headers=headers)
 
 
 def register_exception_handlers(app: FastAPI) -> None:
