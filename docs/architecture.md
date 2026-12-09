@@ -104,13 +104,14 @@ app/
 ├── pagination.py        # keyset cursor pagination
 ├── crypto.py            # Fernet encryption of stored secrets
 ├── url_safety.py        # SSRF checks, shared by the API and the worker
+├── metrics/             # definitions.py (metric objects, shared), service.py + router.py (API only)
 ├── projects/            # router.py, schemas.py, service.py, models.py
 ├── endpoints/           # same files, plus tokens.py (generation, hashing)
 ├── destinations/        # destinations and endpoint ↔ destination routes
 ├── events/              # includes ingest router; signatures.py (HMAC), dedup.py, redaction.py
 ├── deliveries/          # deliveries and attempts: models, read API, cancel, replay
 └── worker/
-    ├── __main__.py      # loop, signals, per-delivery processing
+    ├── __main__.py      # loop, signals, per-delivery processing, metrics port (ADR-0013)
     ├── claim.py         # SQL for claiming / finishing (ADR-0008)
     ├── sender.py        # HTTPX client, request building, URL check + auth decrypt
     ├── results.py       # attempt result classification, excerpt (pure functions)

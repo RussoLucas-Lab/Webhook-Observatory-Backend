@@ -66,6 +66,18 @@ $logs | Where-Object event_id -eq '<event_id>' | Format-Table timestamp, service
 
 More examples: [docs/dev-environment.md](docs/dev-environment.md#reading-the-logs).
 
+## Metrics
+
+The API serves `GET /metrics` (Prometheus format, admin key required) and the worker serves its own
+on `127.0.0.1:9100`:
+
+```powershell
+curl.exe -s -H "Authorization: Bearer <ADMIN_API_KEY>" http://localhost:8000/metrics | Select-String '^webhook_'
+(Invoke-WebRequest http://127.0.0.1:9100/metrics -UseBasicParsing).Content -split "`n" | Select-String '^webhook_'
+```
+
+Details: [docs/observability.md](docs/observability.md#metrics).
+
 ## Troubleshooting
 
 **Port 5432 is not available.** A PostgreSQL installed on the host is probably using it. Set

@@ -12,16 +12,19 @@ import contextlib
 import logging
 import signal
 import sys
+from wsgiref.simple_server import WSGIServer
 
 import httpx
+from prometheus_client import start_http_server
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.config import ConfigError, Settings, get_settings
 from app.db import create_engine
-from app.deliveries.models import DeliveryStatus
+from app.deliveries.models import AttemptOutcome, DeliveryStatus
 from app.log_context import bind_context
 from app.logging_config import configure_logging
+from app.metrics.definitions import DELIVERY_ATTEMPTS, record_attempt
 from app.worker.claim import Batch, Job, claim_batch, finish
 from app.worker.results import AttemptResult
 from app.worker.retry import Decision, decide
@@ -71,6 +74,9 @@ async def _process(
         except (SQLAlchemyError, OSError):
             logger.warning("worker.finish_failed")
             return
+        if owned:
+            # Only what was committed: the counter then agrees with `delivery_attempts`.
+            record_attempt(result)
         _log_result(result, decision, owned)
 
 
@@ -104,6 +110,24 @@ def _log_result(result: AttemptResult, decision: Decision, owned: bool) -> None:
         )
 
 
+def _start_metrics_server(settings: Settings) -> WSGIServer | None:
+    """Serve the metrics from a daemon thread, so a slow scrape never delays a claim."""
+    if not settings.worker_metrics_port:
+        return None
+    try:
+        # All interfaces of the container: Docker's port mapping needs it. There is no
+        # authentication; the exposure is decided by `compose.yaml` (loopback on the host).
+        server, _thread = start_http_server(
+            settings.worker_metrics_port,
+            addr="0.0.0.0",  # noqa: S104
+        )
+    except OSError as exc:
+        # Delivering matters more than counting: carry on without metrics.
+        logger.warning("worker.metrics_unavailable", extra={"error_type": type(exc).__name__})
+        return None
+    return server
+
+
 async def run(settings: Settings, stop: asyncio.Event) -> None:
     logger.info(
         "worker.started",
@@ -115,6 +139,7 @@ async def run(settings: Settings, stop: asyncio.Event) -> None:
     engine = create_engine(settings)
     # expire_on_commit=False: expired attributes would lazy-load outside an await.
     sessionmaker = async_sessionmaker(engine, expire_on_commit=False)
+    metrics_server = _start_metrics_server(settings)
     try:
         async with build_client(settings) as client:
             while not stop.is_set():
@@ -127,6 +152,8 @@ async def run(settings: Settings, stop: asyncio.Event) -> None:
                     logger.warning("worker.claim_failed")
                     batch = Batch([], [])
                 for recovered in batch.recovered:
+                    # Counted by whoever recovers it, whichever worker made the attempt.
+                    DELIVERY_ATTEMPTS.labels(outcome=AttemptOutcome.ABANDONED.value).inc()
                     # Another worker's abandoned attempt: its ids are passed explicitly.
                     logger.warning(
                         "delivery.lease_expired",
@@ -149,6 +176,10 @@ async def run(settings: Settings, stop: asyncio.Event) -> None:
                     await _wait_for_stop(stop, settings.worker_poll_interval_seconds)
     finally:
         await engine.dispose()
+        if metrics_server is not None:
+            # Frees the port: tests call `run()` several times in one process.
+            metrics_server.shutdown()
+            metrics_server.server_close()
     logger.info("worker.stopping")
 
 

@@ -14,6 +14,7 @@ from app.errors import register_exception_handlers
 from app.events.ingest import router as ingest_router
 from app.health.router import router as health_router
 from app.logging_config import configure_logging
+from app.metrics.router import router as metrics_router
 from app.request_id import REQUEST_ID_HEADER, RequestIdMiddleware
 
 
@@ -38,6 +39,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.settings = settings
     register_exception_handlers(app)
     app.include_router(health_router)
+    # Admin key, declared on the route itself (it is outside `/api/v1`).
+    app.include_router(metrics_router)
     # Public: outside `/api/v1`, so no admin key.
     app.include_router(ingest_router)
     app.include_router(api_router)

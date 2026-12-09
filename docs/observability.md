@@ -46,10 +46,12 @@ Every record of an API request also has `request_id`. "Delivery context" is `del
 | `delivery.replay_created` | INFO | `delivery_id`, `event_id`, `destination_id` |
 | `destination.url_rejected` | INFO | `reason` |
 | `health.database_unavailable` | WARNING | `error_type` |
+| `metrics.database_unavailable` | WARNING | `error_type` |
 | `request.unhandled_error` | ERROR | `method`, `route` (template, never the path), `exception` |
 | `worker.started` | INFO | `poll_interval_seconds`, `batch_size` |
 | `worker.stopping` | INFO | — |
 | `worker.claim_failed` | WARNING | — |
+| `worker.metrics_unavailable` | WARNING | `error_type` |
 | `delivery.claimed` | INFO | delivery context |
 | `delivery.succeeded` | INFO | delivery context, `http_status`, `duration_ms` |
 | `delivery.retry_scheduled` | INFO | delivery context, `error_code`, `delay_seconds`, `http_status` if answered |
@@ -87,24 +89,62 @@ How to filter in PowerShell: [dev-environment.md](dev-environment.md#reading-the
   route and duration, CORS headers on the unhandled `500`, a non-blocking `QueueHandler`, a worker
   heartbeat.
 
-## Metrics (later change)
+## Metrics
 
-Expose `/metrics` (Prometheus format) via `prometheus-client`, protected by the admin key or only on the
-internal network.
+Prometheus text format, from `prometheus-client` (ADR-0013). Two scrape targets, one per process.
 
-| Metric | Type | Labels |
+| Metric | Type | Labels and values | Process | What increments it |
+|---|---|---|---|---|
+| `webhook_events_received_total` | counter | `result`: `accepted`, `duplicate`, `not_found`, `too_large`, `signature_rejected`, `error` | API | Each request handled by the ingest route, once, with the result of its response. A `405` is not counted |
+| `webhook_ingest_duration_seconds` | histogram | — | API | The same requests: seconds from the start of the route to the decision (reading the body included) |
+| `webhook_delivery_attempts_total` | counter | `outcome`: `success`, `retryable_error`, `permanent_error`, `abandoned` | worker | A result the worker committed (and still owned), or a lease it recovered (`abandoned`) |
+| `webhook_delivery_duration_seconds` | histogram | — | worker | Attempts that sent a request: the recorded duration. Not rejected URLs, nor `abandoned` |
+| `webhook_deliveries_due` | gauge | — | API | Computed at each scrape: deliveries a worker would claim now (active destination) |
+| `webhook_deliveries_dead_letter` | gauge | — | API | Computed at each scrape: deliveries in `dead_letter` |
+
+All label series exist from process start with the value `0`. Both processes also export the
+standard `process_*` and `python_*` metrics. Never use ids, URLs or payload data as labels (high
+cardinality, data exposure): `result` and `outcome` come from two tuples in
+`app/metrics/definitions.py`, and a test checks every sample.
+
+### Targets
+
+| Target | Where | Protection |
 |---|---|---|
-| `webhook_events_received_total` | counter | `result` (accepted, duplicate, rejected) |
-| `webhook_ingest_duration_seconds` | histogram | — |
-| `webhook_delivery_attempts_total` | counter | `outcome` |
-| `webhook_delivery_duration_seconds` | histogram | — |
-| `webhook_deliveries_due` | gauge | — (queried periodically) |
-| `webhook_deliveries_dead_letter` | gauge | — |
+| API | `GET /metrics` on the API port | `Authorization: Bearer <ADMIN_API_KEY>`, like `/api/v1` |
+| Worker | `WORKER_METRICS_PORT` (default `9100`, `0` disables), any path | none; published by Compose on `127.0.0.1` only |
 
-Never use ids, URLs or payload data as labels (high cardinality, data exposure).
+Select by `job` in dashboards: each process shows the other's families at `0`.
 
-The worker is not an HTTP server; it can expose metrics on a small port with
-`prometheus_client.start_http_server`, or the gauges can be computed by the API from the DB.
+If the database fails or does not answer within `HEALTH_DB_TIMEOUT_SECONDS`, the API's `/metrics`
+still answers `200` with the counters and histograms, leaves the two gauges out (an alert on
+`absent(webhook_deliveries_due)` catches it) and logs `metrics.database_unavailable`. If the worker
+cannot open its port it logs `worker.metrics_unavailable` and keeps delivering.
+
+Example Prometheus configuration:
+
+```yaml
+scrape_configs:
+  - job_name: webhook-observatory-api
+    metrics_path: /metrics
+    authorization:
+      type: Bearer
+      credentials_file: /etc/prometheus/admin-api-key   # a file holding ADMIN_API_KEY
+    static_configs:
+      - targets: ["api:8000"]
+  - job_name: webhook-observatory-worker
+    static_configs:
+      - targets: ["worker:9100"]
+```
+
+### Known limits
+
+- Counters reset when a process restarts: use `rate()` / `increase()`.
+- One target per process. Several Uvicorn workers or several worker replicas each have their own
+  counters (Prometheus sums replicas; multiple Uvicorn workers would need multiprocess mode).
+- `abandoned` is counted when another poll recovers the lease, up to `LEASE_SECONDS` late.
+- Each scrape of the API writes one access record.
+- `dead_letter` is a sequential scan (fine at this scale).
 
 ## Traces (future)
 

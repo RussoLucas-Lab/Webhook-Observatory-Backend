@@ -40,6 +40,15 @@ tests/
 - For Uvicorn's own records and for stdout/stderr, `served_app`
   (`tests/integration/server_helpers.py`) runs a real server with `capsys`.
 
+## Asserting on metrics
+
+Metrics are process-wide and tests share the process, so nothing resets them: assert on **deltas**.
+`tests/integration/metrics_helpers.py` has `Delta()` (take it before the action, then `changes()`
+lists what moved, `of(series)` reads one) and series builders such as `received("accepted")` and
+`attempts("success")`. "No other series changed" is `changes() == {...}` with only what you expect.
+The default test settings use `worker_metrics_port=0`, so no test opens a port unless it is about
+the metrics port.
+
 ## What to cover (by area)
 
 | Area | Examples |

@@ -45,13 +45,15 @@ auth headers unreadable; set them again with `PATCH /api/v1/destinations/{id}`.
 |---|---|---|---|
 | `db` | `postgres:17` | 5432 | volume `pgdata`; init script creates `webhook_observatory_test` |
 | `api` | app image, `uvicorn app.main:app --host 0.0.0.0 --reload` | 8000 | bind-mounts `./app` in dev |
-| `worker` | app image, `python -m app.worker` | — | scale with `--scale worker=N` |
+| `worker` | app image, `python -m app.worker` | 9100 | metrics only; `--scale worker=N` needs the `ports` mapping removed (replicas would clash on the host port) |
 | `httpbin` | `mccutchen/go-httpbin` | 8080 | demo destination: `/status/500`, `/status/200`, `/delay/5` |
 
 The definition lives in [`compose.yaml`](../compose.yaml) and [`Dockerfile`](../Dockerfile). Notes:
 
 - Published ports are bound to `127.0.0.1` only.
 - `DB_HOST_PORT` changes the host port of `db` if 5432 is taken by a local PostgreSQL.
+  `WORKER_METRICS_HOST_PORT` does the same for the worker's metrics port (inside the container
+  `WORKER_METRICS_PORT` is `9100`).
 - The Dockerfile has a `dev` target (with pytest and Ruff, used by Compose) and a `runtime` target.
   The virtualenv lives in `/opt/venv` and processes run as a non-root user.
 
@@ -79,6 +81,8 @@ ALLOWED_DESTINATION_PORTS=80,443,8080,8443
 
 WORKER_POLL_INTERVAL_SECONDS=1
 WORKER_BATCH_SIZE=10
+# Port of the worker's metrics endpoint. 0 disables it
+WORKER_METRICS_PORT=9100
 LEASE_SECONDS=60
 
 DEFAULT_RETENTION_DAYS=7
@@ -118,6 +122,19 @@ $logs | Format-Table timestamp, service, level, message, event_id
 $logs | Where-Object request_id -eq 'demo-1' | Format-List
 # The same webhook in both processes
 $logs | Where-Object event_id -eq '<event_id>' | Format-Table timestamp, service, message, attempt_number
+```
+
+## Reading the metrics
+
+Two targets ([observability.md](observability.md#metrics)). In PowerShell:
+
+```powershell
+$key = '<ADMIN_API_KEY from .env>'
+# API: ingest results, ingest duration, queue gauges (admin key required)
+curl.exe -s -H "Authorization: Bearer $key" http://localhost:8000/metrics | Select-String '^webhook_'
+# Worker: attempts by outcome, destination response time (no key, loopback only)
+(Invoke-WebRequest http://127.0.0.1:9100/metrics -UseBasicParsing).Content -split "`n" |
+    Select-String '^webhook_'
 ```
 
 ## Try it with curl (PowerShell: use `curl.exe`)

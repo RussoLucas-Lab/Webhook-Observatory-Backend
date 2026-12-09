@@ -10,6 +10,7 @@ This file lists the intended surface; the exact behavior is defined in `openspec
 | `/api/v1/**` | `Authorization: Bearer <ADMIN_API_KEY>` (compared with `hmac.compare_digest`) |
 | `/ingest/{token}` | The token in the path. Never accepts the admin key. |
 | `/health` | None |
+| `/metrics` | `Authorization: Bearer <ADMIN_API_KEY>`, the same `401` as `/api/v1` |
 
 Missing/invalid admin key → `401` problem+json with `WWW-Authenticate: Bearer`. The response is the
 same whether the header is missing, uses another scheme or carries a wrong key (only
@@ -67,6 +68,15 @@ setting, two identical requests are two events.
   optionally prefixed with `sha256=` (see [security.md](security.md#hmac-signature-verification-optional-per-endpoint)).
 - A changed secret or header also applies to requests still being received.
 - `500` if the stored secret cannot be decrypted: nothing is stored.
+
+## Metrics
+
+`GET /metrics` → `200`, Prometheus text format (`text/plain; version=0.0.4`), admin key required.
+Outside `/api/v1` because Prometheus looks there by default; the protection is declared on the
+route. It lists the ingest counters and histogram, and the two queue gauges computed from the
+database at that moment. The worker has its own target on `WORKER_METRICS_PORT`, with no
+authentication and published on `127.0.0.1` only. Metrics, labels and limits:
+[observability.md](observability.md#metrics).
 
 ## Admin API (`/api/v1`)
 
