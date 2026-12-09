@@ -75,7 +75,7 @@ Status legend: ⬜ not started · 🟨 in progress · ✅ archived
 ### ✅ `add-metrics`
 - `/metrics` with the metric set in observability.md.
 
-### ⬜ `add-retention`
+### ✅ `add-retention`
 - Periodic cleanup in the worker; configurable days; skips events with non-terminal deliveries.
 
 ### ⬜ `polish-docs-and-demo`
