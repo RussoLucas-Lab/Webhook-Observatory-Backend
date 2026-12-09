@@ -13,6 +13,8 @@ from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
 from app.events.models import Event
+from app.worker.retention import delete_batch
+from tests.integration.delivery_helpers import deliveries_of, setup_route
 from tests.integration.destination_helpers import create_project, listed
 from tests.integration.test_ingest import (
     accepted,
@@ -617,3 +619,26 @@ async def test_database_refuses_a_second_event_with_the_same_id(
         session.add(empty)
         with pytest.raises(IntegrityError, match="external_event_id_not_empty"):
             await session.commit()
+
+
+@pytest.mark.usefixtures("fake_dns")
+async def test_id_of_a_deleted_event_is_accepted_again(
+    client: AsyncClient, admin_client: AsyncClient, app: FastAPI
+) -> None:
+    endpoint, _ = await setup_route(admin_client)
+    await patch(admin_client, endpoint, event_id_header=HEADER)
+    first = (await send(client, endpoint)).json()["event_id"]
+    async with app.state.engine.begin() as connection:
+        await connection.execute(text("UPDATE events SET received_at = now() - interval '8 days'"))
+        await connection.execute(
+            text("UPDATE deliveries SET status = 'succeeded', completed_at = now()")
+        )
+    async with app.state.sessionmaker() as session:
+        assert await delete_batch(session, 7, 500) == (1, 1)
+
+    response = await send(client, endpoint)
+
+    assert response.status_code == 202, response.text
+    second = response.json()["event_id"]
+    assert second != first
+    assert len(await deliveries_of(app, second)) == 1

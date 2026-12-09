@@ -1,3 +1,6 @@
+import subprocess
+import sys
+
 import pytest
 from prometheus_client import REGISTRY, generate_latest
 from prometheus_client.parser import text_string_to_metric_families
@@ -87,3 +90,18 @@ def test_record_attempt_without_duration_counts_but_does_not_observe() -> None:
 
     assert sample("webhook_delivery_attempts_total", outcome="permanent_error") == before + 1
     assert sample("webhook_delivery_duration_seconds_count") == before_count
+
+
+def test_deleted_events_counter_starts_at_zero() -> None:
+    # A new process: other tests of this one may already have counted deletions.
+    code = (
+        "from prometheus_client import generate_latest\n"
+        "import app.metrics.definitions\n"
+        "print(generate_latest().decode())"
+    )
+    output = subprocess.run(  # noqa: S603  (our own interpreter and code)
+        [sys.executable, "-c", code], capture_output=True, text=True, check=True
+    ).stdout
+
+    assert "# TYPE webhook_events_deleted_total counter" in output.splitlines()
+    assert "webhook_events_deleted_total 0.0" in output.splitlines()

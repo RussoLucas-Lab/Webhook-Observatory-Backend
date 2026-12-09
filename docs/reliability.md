@@ -160,11 +160,54 @@ See ADR-0011.
 - Only committed events count: after a `401`, `413` or `5xx`, the provider's retry is stored.
 - Two requests with one id at once: the second waits for the first's transaction. Commit → it is a
   duplicate; rollback → it stores the event. Other ids do not wait.
-- An id is remembered as long as its event is stored.
+- An id is remembered as long as its event is stored. Once [retention](#retention) deletes
+  the event, the same id is accepted as a new event.
 - A duplicate of an event whose delivery is `dead_letter` creates no delivery: use replay.
 - Changing or clearing the setting rewrites no event. Events stored without an id never match; ids
   read under an earlier header name still do.
 - No body-similarity dedup. Not every provider sends a unique id.
+
+## Retention
+
+See ADR-0014. The worker deletes expired events in its own task, beside the dispatch loop: once at
+start-up, then `RETENTION_INTERVAL_SECONDS` after each sweep ends. `RETENTION_DAYS=0` turns it off.
+
+An event is **deleted** when `received_at` is more than `RETENTION_DAYS` days before the database's
+`now()` and none of its deliveries is `pending`, `processing` or `retry_scheduled`. Its deliveries
+and attempts go with it (`ON DELETE CASCADE`). A sweep repeats this transaction until a batch locks
+fewer than `RETENTION_BATCH_SIZE` rows:
+
+```sql
+-- 1. Lock the oldest candidates. Rows another transaction holds are skipped.
+SELECT e.id FROM events e
+WHERE e.received_at < now() - make_interval(days => :days)
+  AND NOT EXISTS (SELECT 1 FROM deliveries d WHERE d.event_id = e.id
+                  AND d.status IN ('pending', 'processing', 'retry_scheduled'))
+ORDER BY e.received_at, e.id LIMIT :batch FOR UPDATE OF e SKIP LOCKED;
+-- 2. Delete them, checking again.
+DELETE FROM events e WHERE e.id = ANY(:ids) AND NOT EXISTS (...) RETURNING e.id;
+COMMIT;
+```
+
+Why two statements: under `READ COMMITTED` a statement sees the data as of its start, so a replay
+committed while the first one runs can be invisible to it. Once the rows are locked no new delivery
+can reference them (the foreign key check needs a lock that conflicts with `FOR UPDATE`), and the
+second statement, with a newer snapshot, is final.
+
+Replay reads the event `FOR KEY SHARE`:
+
+| Order | What happens |
+|---|---|
+| Replay locks the event first | The sweep skips it. A later sweep sees the `pending` delivery and keeps the event |
+| Sweep locks the event first | Replay waits; after the commit it finds no row and answers `404` |
+
+- **Several workers:** `SKIP LOCKED` gives each a different set; no leader election.
+- **Failure:** logged as `retention.failed`; delivery goes on and the next interval tries again.
+  Committed batches stay deleted.
+- **Shutdown:** the batch in progress commits, no further batch starts, the wait ends at once.
+- **Kept for ever:** a delivery paused on a disabled destination keeps its event. Cancel it to let
+  the event expire.
+- **Gone:** a dead-lettered event past retention can no longer be replayed.
 
 ## Replay
 

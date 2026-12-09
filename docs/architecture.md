@@ -85,6 +85,8 @@ Key points (details in [reliability.md](reliability.md)):
 - Deliveries of disabled destinations are not claimed (rule 6 in [domain.md](domain.md)).
 - Concurrency inside one worker: claim up to `WORKER_BATCH_SIZE` deliveries, send them all with
   `asyncio.gather`, wait for the batch, claim again at once if it was full (else wait the poll interval).
+- The worker runs two tasks: this loop and the [retention sweep](reliability.md#retention)
+  (ADR-0014), which uses one more pooled connection while it runs and never delays a delivery.
 - Graceful shutdown: on SIGTERM stop claiming, let in-flight attempts finish (bounded by timeout).
   Compose sets `stop_grace_period: 45s` on the worker, longer than the longest attempt.
 
@@ -115,7 +117,9 @@ app/
     ├── claim.py         # SQL for claiming / finishing (ADR-0008)
     ├── sender.py        # HTTPX client, request building, URL check + auth decrypt
     ├── results.py       # attempt result classification, excerpt (pure functions)
-    └── retry.py         # backoff + retry decision (pure functions)
+    ├── retry.py         # backoff + retry decision (pure functions)
+    ├── retention.py     # deletes expired events (ADR-0014)
+    └── timing.py        # a wait that a stop request interrupts
 migrations/              # Alembic
 tests/{unit,integration}/
 docs/  openspec/

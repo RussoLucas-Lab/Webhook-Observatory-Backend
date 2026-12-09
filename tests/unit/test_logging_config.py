@@ -245,3 +245,9 @@ def test_records_below_the_level_are_not_written(
 
     [line] = capsys.readouterr().out.splitlines()
     assert json.loads(line)["message"] == "test.at_threshold"
+
+
+def test_deleted_count_is_written_as_a_number() -> None:
+    _, entry = written(make_record("retention.completed", deleted_count=3), "worker")
+
+    assert entry["deleted_count"] == 3

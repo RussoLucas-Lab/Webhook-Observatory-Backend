@@ -395,3 +395,59 @@ def test_example_env_file_has_worker_metrics_port(monkeypatch: pytest.MonkeyPatc
     monkeypatch.delenv("SECRETS_ENCRYPTION_KEY")
 
     assert get_settings().worker_metrics_port == 9100
+
+
+def test_retention_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DATABASE_URL", VALID_URL)
+
+    settings = get_settings()
+
+    assert settings.retention_days == 7
+    assert settings.retention_interval_seconds == 3600
+    assert settings.retention_batch_size == 500
+
+
+@pytest.mark.parametrize(("days", "interval", "batch"), [("0", "3600", "1"), ("30", "60", "10000")])
+def test_valid_retention_settings_are_accepted(
+    monkeypatch: pytest.MonkeyPatch, days: str, interval: str, batch: str
+) -> None:
+    monkeypatch.setenv("DATABASE_URL", VALID_URL)
+    monkeypatch.setenv("RETENTION_DAYS", days)
+    monkeypatch.setenv("RETENTION_INTERVAL_SECONDS", interval)
+    monkeypatch.setenv("RETENTION_BATCH_SIZE", batch)
+
+    settings = get_settings()
+
+    assert settings.retention_days == int(days)
+    assert settings.retention_interval_seconds == int(interval)
+    assert settings.retention_batch_size == int(batch)
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        *[("RETENTION_DAYS", value) for value in ("-1", "3651", "week")],
+        *[("RETENTION_INTERVAL_SECONDS", value) for value in ("59", "86401", "hourly")],
+        *[("RETENTION_BATCH_SIZE", value) for value in ("0", "10001", "many")],
+    ],
+)
+def test_invalid_retention_settings_are_rejected(
+    monkeypatch: pytest.MonkeyPatch, name: str, value: str
+) -> None:
+    monkeypatch.setenv("DATABASE_URL", VALID_URL)
+    monkeypatch.setenv(name, value)
+
+    with pytest.raises(ConfigError, match=name):
+        get_settings()
+
+
+def test_example_env_file_has_the_retention_settings(monkeypatch: pytest.MonkeyPatch) -> None:
+    lines = ENV_EXAMPLE.read_text().splitlines()
+    assert "RETENTION_DAYS=7" in lines
+    assert "RETENTION_INTERVAL_SECONDS=3600" in lines
+    assert "RETENTION_BATCH_SIZE=500" in lines
+    assert not any(line.startswith("DEFAULT_RETENTION_DAYS") for line in lines)
+    shutil.copy(ENV_EXAMPLE, ".env")
+    monkeypatch.delenv("SECRETS_ENCRYPTION_KEY")
+
+    assert get_settings().retention_days == 7

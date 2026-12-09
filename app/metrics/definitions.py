@@ -56,6 +56,8 @@ DELIVERY_DURATION = Histogram(
     "Seconds the destination took to answer, for attempts that sent a request.",
     buckets=(0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 20, 30),
 )
+# Events only: the deliveries and attempts removed by the cascade are not counted.
+EVENTS_DELETED = Counter("webhook_events_deleted", "Events deleted by retention.")
 
 # Create every series now: a labelled series only exists after its first use otherwise, and a
 # rate cannot be computed from a series that appears out of nowhere.

@@ -235,7 +235,7 @@ async def store_event(
         )
 
     # Twice at most. The conflicting event can only be missing from the SELECT if it was deleted
-    # in between, which nothing does yet (`add-retention` will).
+    # in between, which retention does (`app/worker/retention.py`).
     for _ in range(2):
         stored = await _insert_unless_known(session, event)
         if stored is not None:

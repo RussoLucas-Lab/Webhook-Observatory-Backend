@@ -8,7 +8,6 @@ exception text from HTTPX (all of which can hold secrets). Every record of an at
 """
 
 import asyncio
-import contextlib
 import logging
 import signal
 import sys
@@ -27,16 +26,12 @@ from app.logging_config import configure_logging
 from app.metrics.definitions import DELIVERY_ATTEMPTS, record_attempt
 from app.worker.claim import Batch, Job, claim_batch, finish
 from app.worker.results import AttemptResult
+from app.worker.retention import run_retention
 from app.worker.retry import Decision, decide
 from app.worker.sender import build_client, send
+from app.worker.timing import wait_for_stop
 
 logger = logging.getLogger("app.worker")
-
-
-async def _wait_for_stop(stop: asyncio.Event, seconds: float) -> None:
-    # Waiting on the event, not sleeping: a stop request wakes the loop at once.
-    with contextlib.suppress(TimeoutError):
-        await asyncio.wait_for(stop.wait(), timeout=seconds)
 
 
 async def _process(
@@ -128,6 +123,45 @@ def _start_metrics_server(settings: Settings) -> WSGIServer | None:
     return server
 
 
+async def _dispatch_loop(
+    settings: Settings,
+    sessionmaker: async_sessionmaker[AsyncSession],
+    client: httpx.AsyncClient,
+    stop: asyncio.Event,
+) -> None:
+    """Claim, send and record until a stop is requested."""
+    while not stop.is_set():
+        try:
+            async with sessionmaker() as session:
+                batch = await claim_batch(
+                    session, settings.worker_batch_size, settings.lease_seconds
+                )
+        except (SQLAlchemyError, OSError):
+            logger.warning("worker.claim_failed")
+            batch = Batch([], [])
+        for recovered in batch.recovered:
+            # Counted by whoever recovers it, whichever worker made the attempt.
+            DELIVERY_ATTEMPTS.labels(outcome=AttemptOutcome.ABANDONED.value).inc()
+            # Another worker's abandoned attempt: its ids are passed explicitly.
+            logger.warning(
+                "delivery.lease_expired",
+                extra={
+                    "delivery_id": recovered.delivery_id,
+                    "event_id": recovered.event_id,
+                    "attempt_number": recovered.attempt_number,
+                    "status": recovered.status,
+                },
+            )
+        jobs = batch.jobs
+        if jobs:
+            # A batch is one claim followed by all its sends at once. In-flight
+            # attempts finish (and record their result) even after a stop request.
+            await asyncio.gather(*(_process(job, sessionmaker, client, settings) for job in jobs))
+        # A full batch means there is probably more work: claim again at once.
+        if len(jobs) < settings.worker_batch_size:
+            await wait_for_stop(stop, settings.worker_poll_interval_seconds)
+
+
 async def run(settings: Settings, stop: asyncio.Event) -> None:
     logger.info(
         "worker.started",
@@ -141,39 +175,13 @@ async def run(settings: Settings, stop: asyncio.Event) -> None:
     sessionmaker = async_sessionmaker(engine, expire_on_commit=False)
     metrics_server = _start_metrics_server(settings)
     try:
-        async with build_client(settings) as client:
-            while not stop.is_set():
-                try:
-                    async with sessionmaker() as session:
-                        batch = await claim_batch(
-                            session, settings.worker_batch_size, settings.lease_seconds
-                        )
-                except (SQLAlchemyError, OSError):
-                    logger.warning("worker.claim_failed")
-                    batch = Batch([], [])
-                for recovered in batch.recovered:
-                    # Counted by whoever recovers it, whichever worker made the attempt.
-                    DELIVERY_ATTEMPTS.labels(outcome=AttemptOutcome.ABANDONED.value).inc()
-                    # Another worker's abandoned attempt: its ids are passed explicitly.
-                    logger.warning(
-                        "delivery.lease_expired",
-                        extra={
-                            "delivery_id": recovered.delivery_id,
-                            "event_id": recovered.event_id,
-                            "attempt_number": recovered.attempt_number,
-                            "status": recovered.status,
-                        },
-                    )
-                jobs = batch.jobs
-                if jobs:
-                    # A batch is one claim followed by all its sends at once. In-flight
-                    # attempts finish (and record their result) even after a stop request.
-                    await asyncio.gather(
-                        *(_process(job, sessionmaker, client, settings) for job in jobs)
-                    )
-                # A full batch means there is probably more work: claim again at once.
-                if len(jobs) < settings.worker_batch_size:
-                    await _wait_for_stop(stop, settings.worker_poll_interval_seconds)
+        # Two tasks, so a long sweep never holds up a delivery.
+        async with build_client(settings) as client, asyncio.TaskGroup() as tasks:
+            tasks.create_task(_dispatch_loop(settings, sessionmaker, client, stop))
+            if settings.retention_days:
+                tasks.create_task(run_retention(sessionmaker, settings, stop))
+            else:
+                logger.info("retention.disabled")
     finally:
         await engine.dispose()
         if metrics_server is not None:
