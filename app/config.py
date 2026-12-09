@@ -46,6 +46,9 @@ class Settings(BaseSettings):
     worker_poll_interval_seconds: float = Field(default=1.0, gt=0)
     # Deliveries a worker claims at once, and so sends concurrently.
     worker_batch_size: int = Field(default=10, ge=1, le=100)
+    # Port of the worker's metrics endpoint. `0` turns it off. Not below 1024: the container runs
+    # as a non-root user.
+    worker_metrics_port: int = 9100
     # Longer than the longest attempt: 3 s DNS check + 30 s maximum timeout + margin.
     lease_seconds: int = Field(default=60, ge=45)
     # Wait before the first retry; it doubles with each further failed attempt.
@@ -102,6 +105,13 @@ class Settings(BaseSettings):
         base = info.data.get("retry_base_delay_seconds")
         if base is not None and value < base:
             raise ValueError("must be at least RETRY_BASE_DELAY_SECONDS")
+        return value
+
+    @field_validator("worker_metrics_port")
+    @classmethod
+    def _require_metrics_port(cls, value: int) -> int:
+        if value != 0 and not 1024 <= value <= 65535:
+            raise ValueError("must be 0 (disabled) or a port between 1024 and 65535")
         return value
 
     @field_validator("allowed_destination_ports", mode="before")

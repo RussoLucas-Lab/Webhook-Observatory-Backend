@@ -72,7 +72,7 @@ Status legend: ⬜ not started · 🟨 in progress · ✅ archived
 ### ✅ `add-structured-logging`
 - JSON logs, `request_id` middleware, worker context binding, log events listed in observability.md.
 
-### ⬜ `add-metrics`
+### ✅ `add-metrics`
 - `/metrics` with the metric set in observability.md.
 
 ### ⬜ `add-retention`

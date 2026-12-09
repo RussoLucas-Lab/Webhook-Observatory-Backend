@@ -144,6 +144,8 @@ def settings(test_database_url: str) -> Settings:
         database_url=test_database_url,
         allow_private_destinations=False,
         allowed_destination_ports="80,443,8080,8443",
+        # No test opens a listening port unless it is about the metrics port.
+        worker_metrics_port=0,
     )
 
 

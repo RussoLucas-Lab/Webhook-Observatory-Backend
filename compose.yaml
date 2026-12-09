@@ -53,6 +53,8 @@ services:
   worker:
     <<: *app
     command: python -m app.worker
+    # Metrics only: nothing else listens here. Loopback on the host, like the other ports.
+    ports: ["127.0.0.1:${WORKER_METRICS_HOST_PORT:-9100}:9100"]
     volumes:
       - ./app:/app/app
     depends_on:

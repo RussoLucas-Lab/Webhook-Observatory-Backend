@@ -362,3 +362,36 @@ def test_example_env_file_retry_values(monkeypatch: pytest.MonkeyPatch) -> None:
 
     assert settings.retry_base_delay_seconds == 5
     assert settings.retry_max_delay_seconds == 900
+
+
+def test_worker_metrics_port_defaults_to_9100(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DATABASE_URL", VALID_URL)
+
+    assert get_settings().worker_metrics_port == 9100
+
+
+@pytest.mark.parametrize("value", ["0", "1024", "9100", "65535"])
+def test_valid_worker_metrics_port_is_accepted(monkeypatch: pytest.MonkeyPatch, value: str) -> None:
+    monkeypatch.setenv("DATABASE_URL", VALID_URL)
+    monkeypatch.setenv("WORKER_METRICS_PORT", value)
+
+    assert get_settings().worker_metrics_port == int(value)
+
+
+@pytest.mark.parametrize("value", ["80", "1023", "65536", "-1", "metrics"])
+def test_invalid_worker_metrics_port_is_rejected(
+    monkeypatch: pytest.MonkeyPatch, value: str
+) -> None:
+    monkeypatch.setenv("DATABASE_URL", VALID_URL)
+    monkeypatch.setenv("WORKER_METRICS_PORT", value)
+
+    with pytest.raises(ConfigError, match="WORKER_METRICS_PORT"):
+        get_settings()
+
+
+def test_example_env_file_has_worker_metrics_port(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert "WORKER_METRICS_PORT=9100" in ENV_EXAMPLE.read_text().splitlines()
+    shutil.copy(ENV_EXAMPLE, ".env")
+    monkeypatch.delenv("SECRETS_ENCRYPTION_KEY")
+
+    assert get_settings().worker_metrics_port == 9100

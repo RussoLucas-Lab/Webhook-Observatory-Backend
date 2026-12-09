@@ -20,6 +20,7 @@ from app.events import service
 from app.events.models import Event
 from app.events.redaction import filter_headers, filter_query
 from app.events.schemas import IngestAccepted, IngestDuplicate
+from app.metrics.definitions import observe_ingest
 
 logger = logging.getLogger(__name__)
 
@@ -83,7 +84,9 @@ def _bad_signature() -> HTTPException:
 )
 async def below_ingest_url() -> None:
     # Without this route a trailing slash gets a redirect, with the token in `Location`.
-    raise _not_found()
+    with observe_ingest() as obs:
+        obs.result = "not_found"
+        raise _not_found()
 
 
 @router.post(
@@ -106,44 +109,52 @@ async def below_ingest_url() -> None:
 async def ingest(token: str, request: Request, session: Session) -> IngestAccepted | JSONResponse:
     # The order of the checks is fixed: token (404), size (413), signature (401), duplicate (200).
     # No body parameter: FastAPI would read it all, with no limit.
-    endpoint_id = await service.lookup_active_endpoint(session, hash_token(token))
-    if endpoint_id is None:
-        raise _not_found()
+    with observe_ingest() as obs:
+        endpoint_id = await service.lookup_active_endpoint(session, hash_token(token))
+        if endpoint_id is None:
+            obs.result = "not_found"
+            raise _not_found()
 
-    # No transaction is open while we wait for the sender.
-    try:
-        body = await _read_body(request, request.app.state.settings.max_ingest_body_bytes)
-    except HTTPException:
-        # The only one it raises: 413.
-        _log_rejected("too_large", endpoint_id)
-        raise
+        # No transaction is open while we wait for the sender.
+        try:
+            body = await _read_body(request, request.app.state.settings.max_ingest_body_bytes)
+        except HTTPException:
+            # The only one it raises: 413.
+            obs.result = "too_large"
+            _log_rejected("too_large", endpoint_id)
+            raise
 
-    event = Event(
-        endpoint_id=endpoint_id,
-        method=request.method,
-        content_type=request.headers.get("content-type"),
-        raw_body=body,
-        body_size=len(body),
-        headers=filter_headers(request.headers.raw),
-        query_params=filter_query(request.query_params.multi_items()),
-        source_ip=_source_ip(request),
-    )
-    # Also verifies the signature and detects duplicates, against the settings the endpoint has
-    # right now.
-    try:
-        stored = await service.store_event(session, event, request.headers.raw)
-    except service.SignatureRejected:
-        raise _bad_signature() from None
-    except service.SignatureSecretUnreadable:
-        # 500, not 401: the sender did nothing wrong and should retry.
-        raise HTTPException(500, "An unexpected error occurred.") from None
-    if stored is None:
-        raise _not_found()
-    if stored.duplicate:
-        # A success status: we do have the event, and a 4xx would make the provider keep
-        # retrying. Not 202: nothing was queued by this request.
-        duplicate = IngestDuplicate(event_id=stored.id, received_at=stored.received_at)
-        return JSONResponse(duplicate.model_dump(mode="json"), status_code=200)
-    # Only reached after the commit: the log never claims an event the database does not hold.
-    logger.info("ingest.accepted", extra={"endpoint_id": endpoint_id, "event_id": stored.id})
-    return IngestAccepted(event_id=stored.id, received_at=stored.received_at)
+        event = Event(
+            endpoint_id=endpoint_id,
+            method=request.method,
+            content_type=request.headers.get("content-type"),
+            raw_body=body,
+            body_size=len(body),
+            headers=filter_headers(request.headers.raw),
+            query_params=filter_query(request.query_params.multi_items()),
+            source_ip=_source_ip(request),
+        )
+        # Also verifies the signature and detects duplicates, against the settings the endpoint has
+        # right now.
+        try:
+            stored = await service.store_event(session, event, request.headers.raw)
+        except service.SignatureRejected:
+            obs.result = "signature_rejected"
+            raise _bad_signature() from None
+        except service.SignatureSecretUnreadable:
+            # 500, not 401: the sender did nothing wrong and should retry. `obs` keeps its default
+            # (`error`).
+            raise HTTPException(500, "An unexpected error occurred.") from None
+        if stored is None:
+            obs.result = "not_found"
+            raise _not_found()
+        if stored.duplicate:
+            obs.result = "duplicate"
+            # A success status: we do have the event, and a 4xx would make the provider keep
+            # retrying. Not 202: nothing was queued by this request.
+            duplicate = IngestDuplicate(event_id=stored.id, received_at=stored.received_at)
+            return JSONResponse(duplicate.model_dump(mode="json"), status_code=200)
+        # Only reached after the commit: the log never claims an event the database does not hold.
+        logger.info("ingest.accepted", extra={"endpoint_id": endpoint_id, "event_id": stored.id})
+        obs.result = "accepted"
+        return IngestAccepted(event_id=stored.id, received_at=stored.received_at)

@@ -137,6 +137,7 @@ Logs are JSON lines (ADR-0012, fields in [observability.md](observability.md#fie
   `hide_parameters=True`, and the route template is logged, not the path). The worker's send path
   and the health check log the class name only: HTTPX and driver messages hold URLs, hosts, users.
 - `httpx` and `httpcore` are capped at `WARNING` in both processes: below that they log URLs.
+- Metrics are not logs: see [Metrics](#metrics).
 
 The ingest token is in the URL path, so:
 
@@ -151,6 +152,22 @@ included) and leaves other parameters as sent. A new sensitive query parameter h
 that filter (`app/logging_filters.py`).
 
 A reverse proxy in front of the API would need the same redaction in its own logs.
+
+## Metrics
+
+- `GET /metrics` on the API needs the admin key: the API port is the one exposed to the internet,
+  and traffic volume, rejection rate and backlog are not public information. The key is compared in
+  constant time and a failure gets the same `401` as the admin API.
+- **The label rule:** label names are `result` and `outcome`, and their values come from fixed
+  lists in the code. Never an id, token, URL, host, header, query value, provider event id,
+  signature, secret or part of a body, in a label or anywhere in the output. A test sends markers
+  through every input and scans both bodies.
+- The worker's port (`WORKER_METRICS_PORT`) has no authentication: `prometheus-client`'s server
+  does not support it, and the output holds only counts with closed labels. It is published by
+  Compose on `127.0.0.1` only, and no deployment should expose the worker. `WORKER_METRICS_PORT=0`
+  turns it off.
+- A database failure while scraping logs the exception's class name only (`error_type`), never a
+  host, user or password.
 
 ## Data retention
 

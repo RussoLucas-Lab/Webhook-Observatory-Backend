@@ -71,9 +71,26 @@ async def test_every_admin_route_is_protected(app: FastAPI, client: AsyncClient)
         for method in context.methods or ()
     ]
 
+    # `/metrics` is outside `/api/v1`, so it is listed by hand: a regression guard against
+    # someone removing its `require_admin`.
+    routes.append(("GET", "/metrics"))
+
     assert routes
     for method, path in routes:
         assert_unauthorized(await client.request(method, path))
+
+
+async def test_metrics_and_the_admin_api_fail_alike(client: AsyncClient) -> None:
+    headers = {"Authorization": f"Bearer {WRONG_KEY}"}
+
+    metrics = await client.get("/metrics", headers=headers)
+    projects = await client.get(PROJECTS, headers=headers)
+
+    assert_unauthorized(metrics)
+    assert_unauthorized(projects)
+    # The body names the path in `instance`; everything else is identical.
+    assert {**metrics.json(), "instance": None} == {**projects.json(), "instance": None}
+    assert metrics.headers["www-authenticate"] == projects.headers["www-authenticate"]
 
 
 async def test_wrong_key_is_not_echoed(client: AsyncClient) -> None:
