@@ -59,4 +59,4 @@
 - [x] 9.4 OpenAPI check: `/openapi.json` differs from the one on `main` only by `/metrics` (and its tag); `/docs` loads and shows the route with the lock icon
 - [x] 9.5 Demo check with Compose (`docker compose up -d --build`): `curl` `/metrics` without a key → `401`, with the key → `200`; send webhooks (accepted, duplicate, unknown token, bad signature) and see each `result` series move; deliver to httpbin and see `success` and the duration histogram on `127.0.0.1:9100/metrics`; point a destination at `/status/500` and watch `retryable_error` and then `webhook_deliveries_dead_letter` rise; `docker compose stop worker`, send webhooks and watch `webhook_deliveries_due` grow on the API while the worker target stops answering; `docker compose start worker` and watch it drain to `0`
 - [x] 9.6 Security check against the `docs/security.md` checklist: read both metrics bodies from the demo by eye for ids, URLs, hosts and tokens
-- [ ] 9.7 Mark the change ✅ in `docs/roadmap.md` when archiving
+- [x] 9.7 Mark the change ✅ in `docs/roadmap.md` when archiving
