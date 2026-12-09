@@ -31,8 +31,10 @@ The API SHALL reject a request to `/api/v1` when the `Authorization` header is m
 use the `Bearer` scheme, has an empty credential, or carries a key different from `ADMIN_API_KEY`,
 responding `401` with an
 `application/problem+json` body and the header `WWW-Authenticate: Bearer`. The status, headers and
-body MUST be identical for all of these cases, so a client cannot tell which check failed. The
-request MUST NOT reach the route handler (no side effects).
+body MUST be identical for all of these cases, so a client cannot tell which check failed. The only
+exception is the `X-Request-ID` header of the `request-correlation` capability: it identifies the
+request, not the failure, so its value differs between requests and MUST NOT depend on which check
+failed. The request MUST NOT reach the route handler (no side effects).
 
 #### Scenario: Missing header
 - **WHEN** a client sends `GET /api/v1/projects` without an `Authorization` header
@@ -59,6 +61,7 @@ request MUST NOT reach the route handler (no side effects).
 #### Scenario: All failures look the same
 - **WHEN** a client sends the missing-header, wrong-scheme and wrong-key requests above
 - **THEN** the three responses have the same status, the same `WWW-Authenticate` header and the same body
+- **AND** their headers are identical apart from the value of `X-Request-ID`
 
 #### Scenario: Unauthenticated write has no effect
 - **WHEN** a client sends `POST /api/v1/projects` with a valid body and a wrong key
