@@ -66,6 +66,9 @@ async def replay(session: AsyncSession, event_id: UUID, destination_id: UUID) ->
         select(IngestEndpoint.project_id)
         .join(Event, Event.endpoint_id == IngestEndpoint.id)
         .where(Event.id == event_id)
+        # FOR KEY SHARE until the commit below: retention skips an event we hold, and if it got
+        # there first we wait and find no row. See app/worker/retention.py and ADR-0014.
+        .with_for_update(read=True, key_share=True, of=Event)
     )
     if project_id is None:
         await session.rollback()

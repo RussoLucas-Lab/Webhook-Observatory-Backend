@@ -49,6 +49,12 @@ class Settings(BaseSettings):
     # Port of the worker's metrics endpoint. `0` turns it off. Not below 1024: the container runs
     # as a non-root user.
     worker_metrics_port: int = 9100
+    # Events older than this are deleted by the worker (ADR-0014). `0` turns retention off.
+    retention_days: int = 7
+    # Wait between the end of one retention sweep and the start of the next.
+    retention_interval_seconds: int = Field(default=3600, ge=60, le=86_400)
+    # Events deleted per transaction.
+    retention_batch_size: int = Field(default=500, ge=1, le=10_000)
     # Longer than the longest attempt: 3 s DNS check + 30 s maximum timeout + margin.
     lease_seconds: int = Field(default=60, ge=45)
     # Wait before the first retry; it doubles with each further failed attempt.
@@ -112,6 +118,13 @@ class Settings(BaseSettings):
     def _require_metrics_port(cls, value: int) -> int:
         if value != 0 and not 1024 <= value <= 65535:
             raise ValueError("must be 0 (disabled) or a port between 1024 and 65535")
+        return value
+
+    @field_validator("retention_days")
+    @classmethod
+    def _require_retention_days(cls, value: int) -> int:
+        if value != 0 and not 1 <= value <= 3650:
+            raise ValueError("must be 0 (disabled) or between 1 and 3650")
         return value
 
     @field_validator("allowed_destination_ports", mode="before")

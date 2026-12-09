@@ -151,5 +151,7 @@ Validate with `EXPLAIN ANALYZE` once there is data; add indexes only when a quer
 
 ## Deletion
 
-- `events` → `deliveries` → `delivery_attempts` use `ON DELETE CASCADE` (used by retention).
+- `events` → `deliveries` → `delivery_attempts` use `ON DELETE CASCADE`. Retention deletes only
+  `events` rows and lets the cascade do the rest (ADR-0014). It needs no index of its own:
+  `ix_events_received_at_id` finds old events and the foreign keys are indexed.
 - Projects, endpoints and destinations with history are not hard-deleted in V1 (revoke/disable).

@@ -27,6 +27,7 @@ DETAIL_FIELDS = (
     "route",
     "poll_interval_seconds",
     "batch_size",
+    "deleted_count",
 )
 
 _UVICORN_LOGGERS = ("uvicorn", "uvicorn.error", "uvicorn.access")

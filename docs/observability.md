@@ -24,7 +24,7 @@ without a value is omitted. A new member goes into `app/logging_config.py` and i
 |---|---|
 | Base (every record) | `timestamp` (UTC, milliseconds, `Z`), `level`, `service` (`api` / `worker`), `logger`, `message` |
 | Context | `request_id`, `endpoint_id`, `event_id`, `delivery_id`, `attempt_number` |
-| Detail | `destination_id`, `status`, `http_status`, `duration_ms`, `error_code`, `reason`, `error_type`, `delay_seconds`, `method`, `route`, `poll_interval_seconds`, `batch_size` |
+| Detail | `destination_id`, `status`, `http_status`, `duration_ms`, `error_code`, `reason`, `error_type`, `delay_seconds`, `method`, `route`, `poll_interval_seconds`, `batch_size`, `deleted_count` |
 | Failure | `exception` (type, message and stack trace as one string) |
 
 For the application's own records `message` is an event name. For third-party records it is their
@@ -52,6 +52,9 @@ Every record of an API request also has `request_id`. "Delivery context" is `del
 | `worker.stopping` | INFO | — |
 | `worker.claim_failed` | WARNING | — |
 | `worker.metrics_unavailable` | WARNING | `error_type` |
+| `retention.completed` | INFO | `deleted_count`, `duration_ms`; every sweep, `0` included |
+| `retention.failed` | WARNING | `error_type`, `deleted_count` (committed before the failure) |
+| `retention.disabled` | INFO | — |
 | `delivery.claimed` | INFO | delivery context |
 | `delivery.succeeded` | INFO | delivery context, `http_status`, `duration_ms` |
 | `delivery.retry_scheduled` | INFO | delivery context, `error_code`, `delay_seconds`, `http_status` if answered |
@@ -99,6 +102,7 @@ Prometheus text format, from `prometheus-client` (ADR-0013). Two scrape targets,
 | `webhook_ingest_duration_seconds` | histogram | — | API | The same requests: seconds from the start of the route to the decision (reading the body included) |
 | `webhook_delivery_attempts_total` | counter | `outcome`: `success`, `retryable_error`, `permanent_error`, `abandoned` | worker | A result the worker committed (and still owned), or a lease it recovered (`abandoned`) |
 | `webhook_delivery_duration_seconds` | histogram | — | worker | Attempts that sent a request: the recorded duration. Not rejected URLs, nor `abandoned` |
+| `webhook_events_deleted_total` | counter | — | worker | Events deleted by each committed retention batch (not their deliveries or attempts) |
 | `webhook_deliveries_due` | gauge | — | API | Computed at each scrape: deliveries a worker would claim now (active destination) |
 | `webhook_deliveries_dead_letter` | gauge | — | API | Computed at each scrape: deliveries in `dead_letter` |
 

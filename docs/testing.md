@@ -28,6 +28,10 @@ tests/
 - Worker tests call the claim/finish functions directly; concurrency tests open two sessions and
   assert each delivery is claimed once.
 
+- Retention tests insert events with a past `received_at` (`tests/integration/retention_helpers.py`)
+  and call `delete_batch()` or `sweep()` directly. To test a race, a second session holds a row
+  lock while the code under test runs, and the test asserts whether it waits or skips.
+
 ## Asserting on logs
 
 - `caplog` (pytest) captures `LogRecord`s. Our values are record attributes, not message text, so

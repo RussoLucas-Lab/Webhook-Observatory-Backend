@@ -85,7 +85,10 @@ WORKER_BATCH_SIZE=10
 WORKER_METRICS_PORT=9100
 LEASE_SECONDS=60
 
-DEFAULT_RETENTION_DAYS=7
+# Events older than this are deleted by the worker. 0 disables retention
+RETENTION_DAYS=7
+RETENTION_INTERVAL_SECONDS=3600
+RETENTION_BATCH_SIZE=500
 ```
 
 Never commit `.env`.
@@ -136,6 +139,21 @@ curl.exe -s -H "Authorization: Bearer $key" http://localhost:8000/metrics | Sele
 (Invoke-WebRequest http://127.0.0.1:9100/metrics -UseBasicParsing).Content -split "`n" |
     Select-String '^webhook_'
 ```
+
+## Trying retention
+
+The worker sweeps when it starts, so a restart is the trigger. Age an event by hand and watch it go
+(the event needs no unfinished delivery):
+
+```powershell
+docker compose exec db psql -U postgres webhook_observatory -c "UPDATE events SET received_at = now() - interval '8 days' WHERE id = '<event_id>'"
+docker compose restart worker
+docker compose logs worker --since 1m | Select-String retention
+(Invoke-WebRequest http://127.0.0.1:9100/metrics -UseBasicParsing).Content -split "`n" |
+    Select-String '^webhook_events_deleted_total'
+```
+
+Local events older than `RETENTION_DAYS` are deleted too. Set `RETENTION_DAYS=0` to keep them.
 
 ## Try it with curl (PowerShell: use `curl.exe`)
 

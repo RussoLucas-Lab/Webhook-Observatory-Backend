@@ -171,8 +171,13 @@ A reverse proxy in front of the API would need the same redaction in its own log
 
 ## Data retention
 
-- `DEFAULT_RETENTION_DAYS=7`. A periodic job (later change) deletes events older than that,
-  cascading to deliveries and attempts, skipping events with non-terminal deliveries.
+- `RETENTION_DAYS=7` (`0` disables). The worker deletes events older than that, with their
+  deliveries and attempts, skipping events with non-terminal deliveries
+  ([reliability.md](reliability.md#retention)).
+- A deleted event's provider id is free again: keep `RETENTION_DAYS` longer than the longest
+  provider retry window (Stripe retries for up to 3 days).
+- Retention records carry counts only, never ids, headers, bodies or URLs.
+- Backups are outside retention: whoever keeps them keeps the data.
 - Use only fictitious data in demos.
 
 ## Checklist for every change

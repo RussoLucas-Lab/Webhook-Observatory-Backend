@@ -66,10 +66,10 @@ interpolated into it. The values of the event MUST be written as separate member
 object. Only members from this fixed set MUST ever be written, besides the base fields:
 `request_id`, `endpoint_id`, `event_id`, `delivery_id`, `attempt_number`, `destination_id`,
 `status`, `http_status`, `duration_ms`, `error_code`, `reason`, `error_type`, `delay_seconds`,
-`method`, `route`, `poll_interval_seconds`, `batch_size` and `exception`. A value attached to a
-record under any other name MUST NOT be written. A member without a value MUST be omitted, not
-written as `null`. Ids MUST be written as strings; counts, status codes and durations as JSON
-numbers.
+`method`, `route`, `poll_interval_seconds`, `batch_size`, `deleted_count` and `exception`. A value
+attached to a record under any other name MUST NOT be written. A member without a value MUST be
+omitted, not written as `null`. Ids MUST be written as strings; counts, status codes and durations
+as JSON numbers.
 
 #### Scenario: Values are members, not message text
 - **GIVEN** a delivery `L` whose first attempt gets a `503` from its destination
@@ -92,6 +92,11 @@ numbers.
 - **GIVEN** application code attaches a UUID object as `endpoint_id`
 - **WHEN** the record is written
 - **THEN** the line parses as JSON and `endpoint_id` is the UUID in its canonical string form
+
+#### Scenario: Deleted count is a number
+- **GIVEN** a retention sweep that deleted `3` events
+- **WHEN** it writes `retention.completed`
+- **THEN** the record has `deleted_count` `3` as a JSON number
 
 ### Requirement: The log level is controlled by LOG_LEVEL
 Records below the level set by `LOG_LEVEL` SHALL NOT be written, in the API and in the worker.
