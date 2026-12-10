@@ -2,13 +2,14 @@
 
 from dataclasses import dataclass
 from datetime import datetime
+from enum import StrEnum
 from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import Query
 from pydantic import AwareDatetime, BaseModel, BeforeValidator, ConfigDict, IPvAnyAddress
 
-from app.deliveries.schemas import DeliveryRead
+from app.deliveries.schemas import DeliveryRead, DeliveryStatusCounts
 from app.events.dedup import MAX_EVENT_ID_LENGTH
 
 
@@ -26,6 +27,24 @@ class IngestDuplicate(BaseModel):
     received_at: datetime
 
 
+class OverallDeliveryStatus(StrEnum):
+    """One value for all of an event's deliveries. The rule is SQL, in `app.events.service`."""
+
+    NO_DELIVERIES = "no_deliveries"
+    FAILED = "failed"
+    IN_PROGRESS = "in_progress"
+    SUCCEEDED = "succeeded"
+    CANCELLED = "cancelled"
+
+
+class DeliverySummary(BaseModel):
+    """Counts over every delivery of the event, replays included."""
+
+    total: int
+    by_status: DeliveryStatusCounts
+    overall_status: OverallDeliveryStatus
+
+
 class EventSummary(BaseModel):
     """List item: metadata only. Never add the body, headers or query here."""
 
@@ -40,6 +59,7 @@ class EventSummary(BaseModel):
     body_size: int
     source_ip: IPvAnyAddress | None
     received_at: datetime
+    delivery_summary: DeliverySummary
 
 
 class EventDetail(EventSummary):
@@ -80,3 +100,4 @@ class EventFilters:
     # `from` is a Python keyword.
     from_: Annotated[Timestamp | None, Query(alias="from")] = None
     to: Timestamp | None = None
+    delivery_status: OverallDeliveryStatus | None = None

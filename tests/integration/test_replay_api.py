@@ -195,7 +195,8 @@ async def test_event_and_earlier_delivery_are_unchanged(
 
     async def snapshot() -> tuple[dict[str, Any], bytes, dict[str, Any], list[dict[str, Any]]]:
         detail = await read(admin_client, f"events/{event_id}")
-        del detail["deliveries"]  # the one member a replay is meant to change
+        # The two members a replay is meant to change: both describe the deliveries.
+        del detail["deliveries"], detail["delivery_summary"]
         raw = await admin_client.get(f"{API}/events/{event_id}/body")
         delivery = await read(admin_client, f"deliveries/{row['id']}")
         return detail, raw.content, delivery, await attempts_of(app, row["id"])

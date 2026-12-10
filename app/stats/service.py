@@ -26,13 +26,13 @@ from sqlalchemy import (
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.deliveries.models import Delivery, DeliveryAttempt, DeliveryStatus
+from app.deliveries.schemas import DeliveryStatusCounts
 from app.events.models import Event
 from app.stats.schemas import (
     BUCKET_STEPS,
     AttemptStats,
     Bucket,
     DeliveryCounts,
-    DeliveryStatusCounts,
     LatencyStats,
     OverviewDeliveries,
     StatsFilters,

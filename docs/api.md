@@ -185,13 +185,39 @@ Unknown project, endpoint or destination → `404`; malformed id → `422`.
 
 | Method | Path | Notes |
 |---|---|---|
-| GET | `/events` | filters: `endpoint_id`, `project_id`, `from`, `to`, `limit`, `cursor` |
+| GET | `/events` | filters: `endpoint_id`, `project_id`, `external_event_id`, `from`, `to`, `delivery_status`, `limit`, `cursor` |
 | GET | `/events/{event_id}` | metadata + headers + query + body |
 | GET | `/events/{event_id}/body` | raw bytes with original `Content-Type` |
 | POST | `/events/{event_id}/replay` | body: `{ "destination_id": "…" }` → `201` + the new delivery; `404`, `409`, `422` below |
 
 List items are metadata only: `id`, `endpoint_id`, `project_id`, `method`, `content_type`
-(or `null`), `body_size`, `source_ip` (or `null`), `received_at`.
+(or `null`), `body_size`, `source_ip` (or `null`), `received_at`, `delivery_summary`.
+
+`delivery_summary` counts every delivery of the event, replays included:
+
+```json
+{ "total": 2,
+  "by_status": { "pending": 0, "processing": 0, "retry_scheduled": 0,
+                 "succeeded": 1, "dead_letter": 1, "cancelled": 0 },
+  "overall_status": "failed" }
+```
+
+`overall_status` is the first rule that matches:
+
+| Condition | `overall_status` |
+|---|---|
+| no deliveries | `no_deliveries` |
+| any `dead_letter` | `failed` |
+| any `pending`, `processing` or `retry_scheduled` | `in_progress` |
+| any `succeeded` | `succeeded` |
+| otherwise (all `cancelled`) | `cancelled` |
+
+A dead-lettered event stays `failed` after a successful replay: `by_status.succeeded` shows the
+recovery.
+
+The `delivery_status` filter takes one of those five values (anything else → `422`) and combines
+with the other filters and the cursor. It reflects the state at the time of each request, so an
+event can enter or leave the filtered list while you page through it.
 
 Filters are combined with AND. `from` is inclusive and `to` exclusive; both are ISO 8601 with a UTC
 offset (naive or malformed → `422`). In a query string write the offset as `Z` or encode `+` as

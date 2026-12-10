@@ -9,18 +9,27 @@ from typing import Any
 from uuid import UUID
 
 from cryptography.fernet import InvalidToken
-from sqlalchemy import Row, Select, select, text
+from sqlalchemy import Row, Select, case, func, select, text, true
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import InstrumentedAttribute
+from sqlalchemy.sql.selectable import Lateral
 
 from app.crypto import decrypt_secret
 from app.deliveries import service as deliveries
+from app.deliveries.models import Delivery, DeliveryStatus
+from app.deliveries.schemas import DeliveryStatusCounts
 from app.endpoints.models import EndpointStatus, IngestEndpoint
 from app.events import dedup
 from app.events.models import Event
 from app.events.redaction import truncate_header
-from app.events.schemas import EventDetail, EventFilters, EventSummary
+from app.events.schemas import (
+    DeliverySummary,
+    EventDetail,
+    EventFilters,
+    EventSummary,
+    OverallDeliveryStatus,
+)
 from app.events.signatures import is_valid_signature
 from app.pagination import Cursor, Page, PageParams, build_page, paginate
 
@@ -257,15 +266,67 @@ async def store_event(
     raise RuntimeError("an event conflicted with a stored one that cannot be found")
 
 
-def _with_project(*columns: InstrumentedAttribute[Any]) -> Select[Any]:
-    # `project_id` is not copied into `events`: it is read from the endpoint.
-    return select(*columns).join(IngestEndpoint, IngestEndpoint.id == Event.endpoint_id)
+def _delivery_summary_subquery() -> Lateral:
+    """Per event: a count for each delivery status, `total` and `overall_status`.
+
+    LATERAL, so it runs once for each event the outer query produces (an index lookup on
+    `deliveries.event_id`) instead of aggregating the whole table first. An aggregate without
+    GROUP BY always returns one row, so the join drops no event.
+
+    `overall_status` is defined only here: the response and the `delivery_status` filter both read
+    this column, so they cannot disagree.
+    """
+    counts = (
+        select(
+            func.count().label("total"),
+            *(
+                func.count().filter(Delivery.status == status).label(status.value)
+                for status in DeliveryStatus
+            ),
+        )
+        .where(Delivery.event_id == Event.id)
+        # `events` belongs to the outer query: it must not be scanned again in here.
+        .correlate(Event)
+        .subquery("counts")
+    )
+    c = counts.c
+    active = c.pending + c.processing + c.retry_scheduled
+    # First match wins: only a dead letter needs a person, so it beats work still running.
+    overall_status = case(
+        (c.total == 0, OverallDeliveryStatus.NO_DELIVERIES.value),
+        (c.dead_letter > 0, OverallDeliveryStatus.FAILED.value),
+        (active > 0, OverallDeliveryStatus.IN_PROGRESS.value),
+        (c.succeeded > 0, OverallDeliveryStatus.SUCCEEDED.value),
+        else_=OverallDeliveryStatus.CANCELLED.value,
+    )
+    return select(counts, overall_status.label("overall_status")).lateral("delivery_summary")
+
+
+def _select_events(*extra: InstrumentedAttribute[Any]) -> tuple[Select[Any], Lateral]:
+    """Events with their summary, in one statement. The subquery is returned to filter on."""
+    summary = _delivery_summary_subquery()
+    statement = (
+        select(*_SUMMARY_COLUMNS, *extra, *summary.c)
+        # `project_id` is not copied into `events`: it is read from the endpoint.
+        .join(IngestEndpoint, IngestEndpoint.id == Event.endpoint_id)
+        .join(summary, true())
+    )
+    return statement, summary
+
+
+def _to_summary(row: Row[Any]) -> EventSummary:
+    delivery_summary = DeliverySummary(
+        total=row.total,
+        by_status=DeliveryStatusCounts.model_validate(row._mapping),
+        overall_status=row.overall_status,
+    )
+    return EventSummary.model_validate({**row._mapping, "delivery_summary": delivery_summary})
 
 
 async def list_page(
     session: AsyncSession, filters: EventFilters, params: PageParams
 ) -> Page[EventSummary]:
-    statement = _with_project(*_SUMMARY_COLUMNS)
+    statement, summary = _select_events()
     if filters.endpoint_id is not None:
         statement = statement.where(Event.endpoint_id == filters.endpoint_id)
     if filters.project_id is not None:
@@ -276,21 +337,23 @@ async def list_page(
         statement = statement.where(Event.received_at >= filters.from_)
     if filters.to is not None:
         statement = statement.where(Event.received_at < filters.to)
+    if filters.delivery_status is not None:
+        # On a derived value, so no index helps: events are read newest first until the page
+        # is full. A rare status on a large table scans many of them.
+        statement = statement.where(summary.c.overall_status == filters.delivery_status.value)
 
     rows = (await session.execute(paginate(statement, Event.received_at, Event.id, params))).all()
     return build_page(
         rows,
         params,
-        to_item=EventSummary.model_validate,
+        to_item=_to_summary,
         to_cursor=lambda row: Cursor(row.received_at, row.id),
     )
 
 
 async def get_detail(session: AsyncSession, event_id: UUID) -> EventDetail | None:
-    statement = _with_project(
-        *_SUMMARY_COLUMNS, Event.headers, Event.query_params, Event.raw_body
-    ).where(Event.id == event_id)
-    row = (await session.execute(statement)).one_or_none()
+    statement, _ = _select_events(Event.headers, Event.query_params, Event.raw_body)
+    row = (await session.execute(statement.where(Event.id == event_id))).one_or_none()
     if row is None:
         return None
 
@@ -301,7 +364,7 @@ async def get_detail(session: AsyncSession, event_id: UUID) -> EventDetail | Non
     except UnicodeDecodeError:
         body_base64 = base64.b64encode(row.raw_body).decode("ascii")
     return EventDetail(
-        **EventSummary.model_validate(row).model_dump(),
+        **_to_summary(row).model_dump(),
         headers=row.headers,
         query_params=row.query_params,
         body=body,

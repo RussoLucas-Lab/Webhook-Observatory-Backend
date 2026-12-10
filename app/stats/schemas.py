@@ -9,6 +9,7 @@ from fastapi import Depends, Query
 from fastapi.exceptions import RequestValidationError
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.deliveries.schemas import DeliveryStatusCounts
 from app.events.schemas import Timestamp
 
 # Limits that protect the database and the response size, not deployment choices.
@@ -18,17 +19,6 @@ DEFAULT_RANGE = timedelta(hours=24)
 
 Bucket = Literal["hour", "day"]
 BUCKET_STEPS: dict[Bucket, timedelta] = {"hour": timedelta(hours=1), "day": timedelta(days=1)}
-
-
-class DeliveryStatusCounts(BaseModel):
-    """One required member per `DeliveryStatus` value."""
-
-    pending: int
-    processing: int
-    retry_scheduled: int
-    succeeded: int
-    dead_letter: int
-    cancelled: int
 
 
 class DeliveryCounts(BaseModel):
