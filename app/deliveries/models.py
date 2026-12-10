@@ -148,6 +148,8 @@ class DeliveryAttempt(Base):
             "attempt_number",
             name="uq_delivery_attempts_delivery_id_attempt_number",
         ),
+        # Statistics select attempts by time window.
+        Index("ix_delivery_attempts_started_at", started_at),
         CheckConstraint("attempt_number >= 1", name="attempt_number_positive"),
         CheckConstraint(
             "(outcome = 'in_progress') = (finished_at IS NULL)",

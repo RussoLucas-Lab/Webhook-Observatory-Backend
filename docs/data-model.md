@@ -146,6 +146,7 @@ NULL)`, `(status IN ('succeeded','dead_letter','cancelled')) = (completed_at IS 
 | `deliveries(destination_id, created_at DESC, id DESC)` | Per-destination listing; indexes the FK |
 | `deliveries(event_id, destination_id)` unique **partial** `WHERE NOT is_replay` | One automatic delivery per event and destination; replays exempt |
 | `delivery_attempts(delivery_id, attempt_number)` unique | Attempt history + integrity |
+| `delivery_attempts(started_at)` | Statistics: attempts of a time window (migration `0010`) |
 
 Validate with `EXPLAIN ANALYZE` once there is data; add indexes only when a query needs them.
 

@@ -21,6 +21,7 @@ from app.endpoints.schemas import (
     EndpointRead,
     EndpointUpdate,
 )
+from app.openapi import conflict, not_found
 from app.pagination import Page, PageQuery
 
 project_endpoints_router = APIRouter(prefix="/projects/{project_id}/endpoints", tags=["endpoints"])
@@ -39,7 +40,9 @@ def _project_not_found() -> HTTPException:
     return HTTPException(404, "Project not found.")
 
 
-@project_endpoints_router.post("", status_code=201, response_model=EndpointCreated)
+@project_endpoints_router.post(
+    "", status_code=201, response_model=EndpointCreated, responses=not_found("Project")
+)
 async def create_endpoint(
     project_id: UUID,
     data: EndpointCreate,
@@ -62,7 +65,7 @@ async def create_endpoint(
     )
 
 
-@project_endpoints_router.get("", response_model=Page[EndpointRead])
+@project_endpoints_router.get("", response_model=Page[EndpointRead], responses=not_found("Project"))
 async def list_endpoints(
     project_id: UUID, params: PageQuery, session: Session
 ) -> Page[EndpointRead]:
@@ -72,12 +75,18 @@ async def list_endpoints(
         raise _project_not_found() from None
 
 
-@endpoints_router.get("/{endpoint_id}", response_model=EndpointRead)
+@endpoints_router.get(
+    "/{endpoint_id}", response_model=EndpointRead, responses=not_found("Endpoint")
+)
 async def get_endpoint(endpoint_id: UUID, session: Session) -> Any:
     return _found(await service.get(session, endpoint_id))
 
 
-@endpoints_router.patch("/{endpoint_id}", response_model=EndpointRead)
+@endpoints_router.patch(
+    "/{endpoint_id}",
+    response_model=EndpointRead,
+    responses=not_found("Endpoint") | conflict("Endpoint is revoked and cannot be changed."),
+)
 async def update_endpoint(endpoint_id: UUID, data: EndpointUpdate, session: Session) -> Any:
     try:
         return _found(await service.update(session, endpoint_id, data))
@@ -91,6 +100,8 @@ async def update_endpoint(endpoint_id: UUID, data: EndpointUpdate, session: Sess
         raise RequestValidationError([error]) from None
 
 
-@endpoints_router.post("/{endpoint_id}/revoke", response_model=EndpointRead)
+@endpoints_router.post(
+    "/{endpoint_id}/revoke", response_model=EndpointRead, responses=not_found("Endpoint")
+)
 async def revoke_endpoint(endpoint_id: UUID, session: Session) -> Any:
     return _found(await service.revoke(session, endpoint_id))

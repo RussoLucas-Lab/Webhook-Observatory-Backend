@@ -241,6 +241,57 @@ answer), `started_at`, `finished_at`, `duration_ms`. Neither representation expo
 URL, its auth header or the request headers. The attempt list is not paginated: a delivery has at
 most `max_attempts` (10) attempts.
 
+### Statistics
+
+| Method | Path | Notes |
+|---|---|---|
+| GET | `/stats/overview` | totals of a window |
+| GET | `/stats/timeseries` | the same events and deliveries per UTC bucket; `bucket` = `hour` (default) or `day` |
+
+Both are read-only and answered by one SQL statement. For dashboards; `/metrics` stays the target
+for Prometheus (in-process counters since start, no time window or filters).
+
+**Parameters** (all optional): `from`, `to` (ISO 8601 with a UTC offset), `endpoint_id`,
+`destination_id`. The window is `[from, to)`; by default the last 24 hours (`to` = now, `from` =
+`to` − 24 h). The response echoes it in UTC. Limits: at most 366 days and 744 buckets (31 days of
+hours). Violations are `422` with `errors[].loc` naming the parameter (`to` for an empty or inverted
+window, `from` for one too long, `bucket` for too many buckets).
+
+**Anchors**: events count by `received_at`, deliveries by `created_at`, attempts by `started_at`.
+Deliveries are grouped by their status *at request time*, so a recent window keeps changing until
+its deliveries finish. Replays are deliveries of their own.
+
+**Filters** combine with AND; an unknown id gives zeros, not `404`. `endpoint_id` selects by the
+event's endpoint. `destination_id` selects deliveries and attempts by the delivery's destination,
+and events that have at least one delivery to it.
+
+Overview body (`success_rate` is `succeeded / (succeeded + dead_letter)`, `null` without any;
+`retries` are attempts with `attempt_number` > 1; latency covers attempts that sent a request):
+
+```json
+{"from": "2026-01-14T12:00:00Z", "to": "2026-01-15T12:00:00Z",
+ "events_received": 3,
+ "deliveries": {"total": 6, "success_rate": 0.75,
+   "by_status": {"pending": 0, "processing": 0, "retry_scheduled": 1,
+                 "succeeded": 3, "dead_letter": 1, "cancelled": 1}},
+ "attempts": {"total": 9, "retries": 3,
+   "latency_ms": {"avg": 182.4, "p95": 610.0, "sample_count": 8}}}
+```
+
+Timeseries body: one item for every bucket that overlaps the window, zero-filled, oldest first. A
+partial first or last bucket counts only rows inside the window, so buckets add up to the overview.
+
+```json
+{"from": "2026-01-15T10:00:00Z", "to": "2026-01-15T11:00:00Z", "bucket": "hour",
+ "buckets": [{"start": "2026-01-15T10:00:00Z", "events_received": 2,
+   "deliveries": {"total": 1,
+     "by_status": {"pending": 0, "processing": 0, "retry_scheduled": 0,
+                   "succeeded": 1, "dead_letter": 0, "cancelled": 0}}}]}
+```
+
+Only stored rows are counted: what retention deleted (`RETENTION_DAYS`) is gone from the numbers,
+and windows reaching further back are accepted.
+
 ## Conventions
 
 - JSON with snake_case fields; UUID ids; ISO 8601 UTC timestamps.
@@ -257,7 +308,13 @@ most `max_attempts` (10) attempts.
 }
 ```
 
-  Validation errors add `"errors": [{ "loc": [...], "msg": "..." }]`.
+  Validation errors (`422`) add `"errors": [{ "loc": [...], "msg": "..." }]`, always present, also
+  for an endpoint and a destination of different projects (`loc` `["path", "destination_id"]`).
+  `/openapi.json` publishes `ProblemDetail` (all five members required) and
+  `ValidationProblemDetail` (adds `errors`) under `application/problem+json`, and every operation
+  declares the error statuses it can return (`401`, `404`, `409`, `422`, `500`, plus the ingest and
+  health specifics). Shared declarations live in `app/openapi.py`. There is no machine-readable
+  `code`: branch on `status`.
 - Pagination: `?limit=50&cursor=<opaque>`; response `{ "items": [...], "next_cursor": "…" | null }`.
   The cursor encodes the last `(sort_timestamp, id)` (ADR-0007). `limit` is 1–200, default 50.
   A `limit` out of range or not an integer, or a cursor that cannot be decoded, is `422` with

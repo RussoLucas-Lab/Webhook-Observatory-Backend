@@ -81,7 +81,18 @@ Status legend: ⬜ not started · 🟨 in progress · ✅ archived
 ### ✅ `polish-docs-and-demo`
 - README with architecture diagram, curl/Bruno collection, screenshots/GIF of the demo, ADRs reviewed.
 
+### ✅ `document-error-responses`
+- From `docs/FRONTEND_READINESS.md`: OpenAPI declares the real problem+json error bodies
+  (`ProblemDetail`, `ValidationProblemDetail`) on every operation. Status: implemented, pending archive.
+
+### ✅ `delivery-stats`
+- From `docs/FRONTEND_READINESS.md`: admin-only `GET /api/v1/stats/overview` and `/timeseries`
+  (counts, success rate, retries, latency) aggregated in PostgreSQL.
+- **Accept:** see the scenarios of the `delivery-stats` spec.
+
 ## Possible future changes (learning)
+
+- `add-error-codes` — machine-readable `code` member on problem bodies.
 
 - `dispatch-with-redis-streams` — Redis Streams as a wake-up channel; Postgres stays the source of truth.
 - `add-opentelemetry` — traces from ingest to attempt.

@@ -15,12 +15,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import get_session
 from app.endpoints.tokens import hash_token
-from app.errors import ProblemDetail
 from app.events import service
 from app.events.models import Event
 from app.events.redaction import filter_headers, filter_query
 from app.events.schemas import IngestAccepted, IngestDuplicate
 from app.metrics.definitions import observe_ingest
+from app.openapi import INTERNAL_ERROR, problem
 
 logger = logging.getLogger(__name__)
 
@@ -96,10 +96,12 @@ async def below_ingest_url() -> None:
     summary="Receive a webhook",
     responses={
         200: {"model": IngestDuplicate, "description": "Repeated event id: nothing was stored."},
-        401: {"model": ProblemDetail, "description": "Missing or invalid signature."},
-        404: {"model": ProblemDetail, "description": "Unknown, disabled or revoked token."},
-        405: {"model": ProblemDetail, "description": "Only POST is accepted."},
-        413: {"model": ProblemDetail, "description": "Body over the size limit."},
+        # Signature failure (no `WWW-Authenticate`: the credential is the token, not a key).
+        401: problem("Missing or invalid signature."),
+        404: problem("Unknown, disabled or revoked token."),
+        405: problem("Only POST is accepted."),
+        413: problem("Body over the size limit."),
+        **INTERNAL_ERROR,
     },
     # The handler reads the raw stream, so the body has to be declared by hand.
     openapi_extra={

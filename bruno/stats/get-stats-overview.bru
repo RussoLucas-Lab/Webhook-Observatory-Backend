@@ -1,0 +1,16 @@
+meta {
+  name: Stats overview
+  type: http
+  seq: 1
+}
+
+get {
+  url: {{baseUrl}}/api/v1/stats/overview
+  body: none
+  auth: inherit
+}
+
+docs {
+  Totals of the last 24 hours. Optional query parameters: `from`, `to` (ISO 8601 with a UTC
+  offset), `endpoint_id`, `destination_id`.
+}

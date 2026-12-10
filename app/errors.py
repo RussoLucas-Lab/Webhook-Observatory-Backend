@@ -3,11 +3,12 @@
 import logging
 from collections.abc import Mapping
 from http import HTTPStatus
+from typing import Any
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 from starlette.exceptions import HTTPException
 
 from app.ingest_paths import REDACTED_INGEST_PATH, carries_ingest_token
@@ -29,13 +30,27 @@ class FieldError(BaseModel):
     msg: str
 
 
+class RouteValidationError(RequestValidationError):
+    """A validation failure raised by a route, with its own `detail` (the body stays a 422)."""
+
+    def __init__(self, errors: list[Any], detail: str) -> None:
+        super().__init__(errors)
+        self.detail = detail
+
+
 class ProblemDetail(BaseModel):
+    # Every member is always sent, so the published schema lists them all as required.
+    model_config = ConfigDict(json_schema_serialization_defaults_required=True)
+
     type: str = "about:blank"
     title: str
     status: int
     detail: str
     instance: str
-    errors: list[FieldError] | None = None
+
+
+class ValidationProblemDetail(ProblemDetail):
+    errors: list[FieldError]
 
 
 def problem_response(
@@ -46,16 +61,20 @@ def problem_response(
     errors: list[FieldError] | None = None,
     headers: Mapping[str, str] | None = None,
 ) -> JSONResponse:
-    problem = ProblemDetail(
-        title=HTTPStatus(status).phrase,
-        status=status,
-        detail=detail,
+    members = {
+        "title": HTTPStatus(status).phrase,
+        "status": status,
+        "detail": detail,
         # Path only: query strings may carry tokens.
-        instance=_instance(request.url.path),
-        errors=errors,
+        "instance": _instance(request.url.path),
+    }
+    problem = (
+        ProblemDetail(**members)
+        if errors is None
+        else ValidationProblemDetail(**members, errors=errors)
     )
     return JSONResponse(
-        problem.model_dump(exclude_none=True),
+        problem.model_dump(),
         status_code=status,
         headers=headers,
         media_type=PROBLEM_MEDIA_TYPE,
@@ -69,7 +88,10 @@ async def _http_error(request: Request, exc: HTTPException) -> JSONResponse:
 async def _validation_error(request: Request, exc: RequestValidationError) -> JSONResponse:
     # Keep only `loc` and `msg`: `input`, `ctx` and `url` can echo submitted secrets.
     errors = [FieldError(loc=list(error["loc"]), msg=error["msg"]) for error in exc.errors()]
-    return problem_response(request, 422, "The request failed validation.", errors=errors)
+    detail = (
+        exc.detail if isinstance(exc, RouteValidationError) else "The request failed validation."
+    )
+    return problem_response(request, 422, detail, errors=errors)
 
 
 async def _unhandled_error(request: Request, exc: Exception) -> JSONResponse:
