@@ -1,0 +1,11 @@
+meta {
+  name: Get delivery
+  type: http
+  seq: 2
+}
+
+get {
+  url: {{baseUrl}}/api/v1/deliveries/{{deliveryId}}
+  body: none
+  auth: inherit
+}

@@ -1,0 +1,16 @@
+meta {
+  name: List events
+  type: http
+  seq: 1
+}
+
+get {
+  url: {{baseUrl}}/api/v1/events?project_id={{projectId}}&limit=50
+  body: none
+  auth: inherit
+}
+
+params:query {
+  project_id: {{projectId}}
+  limit: 50
+}

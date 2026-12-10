@@ -1,0 +1,21 @@
+meta {
+  name: Update endpoint
+  type: http
+  seq: 4
+}
+
+patch {
+  url: {{baseUrl}}/api/v1/endpoints/{{endpointId}}
+  body: json
+  auth: inherit
+}
+
+body:json {
+  {
+    "name": "payments-main"
+  }
+}
+
+docs {
+  `status` can be `active` or `disabled` (reversible). Revoking is a separate, final action.
+}

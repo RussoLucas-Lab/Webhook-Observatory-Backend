@@ -1,0 +1,15 @@
+meta {
+  name: List destinations
+  type: http
+  seq: 2
+}
+
+get {
+  url: {{baseUrl}}/api/v1/projects/{{projectId}}/destinations?limit=50
+  body: none
+  auth: inherit
+}
+
+params:query {
+  limit: 50
+}

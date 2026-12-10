@@ -1,0 +1,16 @@
+meta {
+  name: List deliveries
+  type: http
+  seq: 1
+}
+
+get {
+  url: {{baseUrl}}/api/v1/deliveries?event_id={{eventId}}&limit=50
+  body: none
+  auth: inherit
+}
+
+params:query {
+  event_id: {{eventId}}
+  limit: 50
+}

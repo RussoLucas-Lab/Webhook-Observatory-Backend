@@ -1,0 +1,15 @@
+meta {
+  name: 12 Replay attempts
+  type: http
+  seq: 12
+}
+
+get {
+  url: {{baseUrl}}/api/v1/deliveries/{{deliveryId}}/attempts
+  body: none
+  auth: inherit
+}
+
+docs {
+  Step 8. One successful attempt with `http_status: 200`.
+}

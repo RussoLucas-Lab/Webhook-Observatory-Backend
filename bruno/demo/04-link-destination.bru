@@ -1,0 +1,15 @@
+meta {
+  name: 04 Link destination
+  type: http
+  seq: 4
+}
+
+put {
+  url: {{baseUrl}}/api/v1/endpoints/{{endpointId}}/destinations/{{destinationId}}
+  body: none
+  auth: inherit
+}
+
+docs {
+  Step 2. Expect `204`.
+}

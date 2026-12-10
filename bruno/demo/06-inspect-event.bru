@@ -1,0 +1,21 @@
+meta {
+  name: 06 Inspect event
+  type: http
+  seq: 6
+}
+
+get {
+  url: {{baseUrl}}/api/v1/events/{{eventId}}
+  body: none
+  auth: inherit
+}
+
+script:post-response {
+  if (res.status === 200 && res.body.deliveries.length > 0) {
+    bru.setVar("deliveryId", res.body.deliveries[0].id);
+  }
+}
+
+docs {
+  Step 4. Body size, filtered headers, received time, and the one delivery that was created.
+}

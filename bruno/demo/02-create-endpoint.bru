@@ -1,0 +1,30 @@
+meta {
+  name: 02 Create ingest endpoint
+  type: http
+  seq: 2
+}
+
+post {
+  url: {{baseUrl}}/api/v1/projects/{{projectId}}/endpoints
+  body: json
+  auth: inherit
+}
+
+body:json {
+  {
+    "name": "payments"
+  }
+}
+
+script:post-response {
+  if (res.status === 201) {
+    bru.setVar("endpointId", res.body.id);
+  }
+  if (res.status === 201) {
+    bru.setVar("ingestToken", res.body.token);
+  }
+}
+
+docs {
+  Step 1. The token is shown only in this response; the script keeps it in `ingestToken`.
+}

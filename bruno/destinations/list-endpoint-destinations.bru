@@ -1,0 +1,15 @@
+meta {
+  name: List endpoint destinations
+  type: http
+  seq: 6
+}
+
+get {
+  url: {{baseUrl}}/api/v1/endpoints/{{endpointId}}/destinations?limit=50
+  body: none
+  auth: inherit
+}
+
+params:query {
+  limit: 50
+}

@@ -1,0 +1,15 @@
+meta {
+  name: API metrics
+  type: http
+  seq: 1
+}
+
+get {
+  url: {{baseUrl}}/metrics
+  body: none
+  auth: inherit
+}
+
+docs {
+  Prometheus text format. The worker serves its own metrics on `127.0.0.1:9100` (not via the API).
+}

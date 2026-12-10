@@ -1,0 +1,19 @@
+meta {
+  name: List projects
+  type: http
+  seq: 2
+}
+
+get {
+  url: {{baseUrl}}/api/v1/projects?limit=50
+  body: none
+  auth: inherit
+}
+
+params:query {
+  limit: 50
+}
+
+docs {
+  Cursor pagination: pass `next_cursor` from the response as `cursor`.
+}

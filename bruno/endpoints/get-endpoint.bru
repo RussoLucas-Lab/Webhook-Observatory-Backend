@@ -1,0 +1,15 @@
+meta {
+  name: Get endpoint
+  type: http
+  seq: 3
+}
+
+get {
+  url: {{baseUrl}}/api/v1/endpoints/{{endpointId}}
+  body: none
+  auth: inherit
+}
+
+docs {
+  Shows `token_prefix` only; the token itself cannot be retrieved again.
+}

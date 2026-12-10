@@ -1,0 +1,15 @@
+meta {
+  name: Link destination to endpoint
+  type: http
+  seq: 5
+}
+
+put {
+  url: {{baseUrl}}/api/v1/endpoints/{{endpointId}}/destinations/{{destinationId}}
+  body: none
+  auth: inherit
+}
+
+docs {
+  `204`. Endpoint and destination must belong to the same project.
+}
