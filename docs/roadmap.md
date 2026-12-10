@@ -85,6 +85,11 @@ Status legend: ⬜ not started · 🟨 in progress · ✅ archived
 - From `docs/FRONTEND_READINESS.md`: OpenAPI declares the real problem+json error bodies
   (`ProblemDetail`, `ValidationProblemDetail`) on every operation. Status: implemented, pending archive.
 
+### ✅ `delivery-stats`
+- From `docs/FRONTEND_READINESS.md`: admin-only `GET /api/v1/stats/overview` and `/timeseries`
+  (counts, success rate, retries, latency) aggregated in PostgreSQL.
+- **Accept:** see the scenarios of the `delivery-stats` spec.
+
 ## Possible future changes (learning)
 
 - `add-error-codes` — machine-readable `code` member on problem bodies.
