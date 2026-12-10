@@ -1,0 +1,20 @@
+meta {
+  name: Stats timeseries
+  type: http
+  seq: 2
+}
+
+get {
+  url: {{baseUrl}}/api/v1/stats/timeseries?bucket=hour
+  body: none
+  auth: inherit
+}
+
+params:query {
+  bucket: hour
+}
+
+docs {
+  UTC buckets (`hour` or `day`) of the last 24 hours. Optional query parameters: `from`, `to`,
+  `endpoint_id`, `destination_id`.
+}
