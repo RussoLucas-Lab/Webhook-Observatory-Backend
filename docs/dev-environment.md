@@ -163,8 +163,27 @@ curl.exe -s -X POST localhost:8000/api/v1/projects -H "Authorization: $K" -H "Co
 curl.exe -s -X POST localhost:8000/ingest/<token> -H "Content-Type: application/json" -d '{\"id\":\"evt_demo_001\"}'
 ```
 
-A `requests.http` file (VS Code REST Client) or a Bruno collection with the demo flow is a good
-addition in the final docs change.
+## Bruno
+
+[`bruno/`](../bruno/) is a [Bruno](https://www.usebruno.com) collection: one request per API
+operation, plus a `demo/` folder that plays the [demo scenario](product.md#demo-scenario) step by
+step (ids and the ingest token are captured between requests, so there is no copy-paste).
+
+1. Install the Bruno desktop app (https://www.usebruno.com).
+2. **Open Collection** and select the `bruno/` folder.
+3. Select the `local` environment (top right).
+4. Set the secret variable `adminApiKey` to `ADMIN_API_KEY` from your `.env`.
+
+Bruno keeps the values of secret variables in its own local storage, never in the `.bru` files, so
+`git status` stays clean. The committed environment only declares that `adminApiKey` and
+`ingestToken` exist.
+
+- `demo/` sends deliveries to `http://httpbin:8080`, so it needs `ALLOW_PRIVATE_DESTINATIONS=true`
+  (the value in `.env.example`). The dead-letter step takes about 90 seconds with the default
+  retry settings: re-send "watch delivery" until it shows `dead_letter`.
+- Keep the collection in the `.bru` file format. `tests/unit/test_request_collection.py` parses the
+  `.bru` files and fails if an OpenAPI operation has no request, if a request matches no operation,
+  or if a credential is committed. **Adding an endpoint means adding a request.**
 
 ## OpenSpec setup
 

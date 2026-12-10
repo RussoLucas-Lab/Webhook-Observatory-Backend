@@ -55,10 +55,13 @@ There is a single operator authenticated with an admin API key (ADR-0003).
 - Cancel pending deliveries. Replay an event to a destination.
 - Optional HMAC verification per endpoint. Optional deduplication by provider event ID header.
 
+### V1.x — operations (implemented)
+
+- Structured JSON logs with correlation IDs, Prometheus `/metrics`.
+- Retention job (default 7 days).
+
 ### Later
 
-- Structured logs with correlation IDs, Prometheus `/metrics`.
-- Retention job (default 7 days).
 - Redis Streams as a dispatch channel (learning change), OpenTelemetry traces.
 - Rate limiting and quotas, audit log.
 - Frontend (separate repository).
@@ -85,6 +88,9 @@ Uses the `httpbin` container from Docker Compose as the destination.
 6. After the last attempt the delivery is `dead_letter` (reason `max_attempts_exhausted`).
 7. Change the destination URL to `http://httpbin:8080/status/200`.
 8. Replay the event → new delivery `succeeded`. Show the attempt history of both.
+
+Two ways to run it: step by step in the Bruno collection ([`bruno/demo/`](../bruno/demo/)), or in
+one go with [`scripts/v1_demo.py`](../scripts/v1_demo.py).
 
 ```json
 {

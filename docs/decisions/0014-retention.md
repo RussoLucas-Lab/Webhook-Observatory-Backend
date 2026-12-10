@@ -2,7 +2,7 @@
 
 - **Status:** accepted
 - **Date:** 2026-12-09
-- **Related change:** `openspec/changes/add-retention`
+- **Related change:** `openspec/changes/archive/2026-12-09-add-retention`
 
 ## Context
 

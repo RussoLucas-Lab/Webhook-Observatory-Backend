@@ -42,9 +42,9 @@ Option 4.
 
 ## Consequences
 
-- Reclaiming expired leases is not implemented in `deliver-events`: a crash leaves a visible
-  `processing` delivery until `add-retries-and-dead-letter` adds the extra `OR` branch to the claim.
-  The lease and the fence are already in place, so that change needs no schema change.
+- `deliver-events` did not reclaim expired leases: a crash left a visible `processing` delivery.
+  `add-retries-and-dead-letter` added recovery on top of the lease and the fence, with no schema
+  change to either (see ADR-0009 for how).
 - At-least-once (ADR-0002): a crash between sending and TX2 may cause a repeat send after reclaim;
   destinations deduplicate with the `Idempotency-Key` header.
 - Two extra short transactions per attempt; negligible next to the HTTP call.

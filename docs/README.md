@@ -19,7 +19,7 @@ are archived; these docs should not duplicate it in detail.
 | [testing.md](testing.md) | You write tests or need the Definition of Done |
 | [dev-environment.md](dev-environment.md) | You set up the machine: Docker, uv, OpenSpec, Engram |
 | [roadmap.md](roadmap.md) | You start a new OpenSpec change (names, scope, order) |
-| [decisions/](decisions/) | You want the reasoning behind a key decision (ADRs) |
+| [decisions/README.md](decisions/README.md) | You want the reasoning behind a key decision: the index of all ADRs |
 
 ## How docs, specs and memory relate
 
@@ -45,7 +45,7 @@ The original proposal was intentionally trimmed to keep the project small:
 |---|---|---|
 | Redis Streams + Transactional Outbox + dispatcher | PostgreSQL `deliveries` table is the queue (SKIP LOCKED + leases) | ADR-0001 |
 | Workspaces, multi-tenant isolation | Single admin API key, no workspaces | ADR-0003 |
-| OpenTelemetry + Prometheus from V1.5 | Structured JSON logs first; `/metrics` later; OTel as future change | observability.md |
+| OpenTelemetry + Prometheus from V1.5 | Structured JSON logs and a Prometheus `/metrics` (no Prometheus server in Compose); OpenTelemetry is a possible future change | observability.md |
 | Manual retry endpoint + replay | Replay only (creates a new delivery) | reliability.md |
 | Replay with edited payload | Replay with the original payload only | reliability.md |
 | Rate limiting, quotas, audit log | Future changes | roadmap.md |

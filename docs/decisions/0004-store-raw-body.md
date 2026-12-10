@@ -19,4 +19,4 @@ bytes; re-serializing JSON changes whitespace and key order and breaks verificat
 
 - ➕ Faithful inspection, correct HMAC verification, byte-exact replay.
 - ➖ No querying inside JSON payloads (e.g. filter by `type`). Add a `jsonb` column later if needed.
-- Body size is bounded by `max_body_bytes` (default 1 MiB), which keeps rows reasonable.
+- Body size is bounded by `MAX_INGEST_BODY_BYTES` (default 1 MiB), which keeps rows reasonable.
