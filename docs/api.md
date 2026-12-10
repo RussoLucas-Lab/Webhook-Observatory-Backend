@@ -257,7 +257,13 @@ most `max_attempts` (10) attempts.
 }
 ```
 
-  Validation errors add `"errors": [{ "loc": [...], "msg": "..." }]`.
+  Validation errors (`422`) add `"errors": [{ "loc": [...], "msg": "..." }]`, always present, also
+  for an endpoint and a destination of different projects (`loc` `["path", "destination_id"]`).
+  `/openapi.json` publishes `ProblemDetail` (all five members required) and
+  `ValidationProblemDetail` (adds `errors`) under `application/problem+json`, and every operation
+  declares the error statuses it can return (`401`, `404`, `409`, `422`, `500`, plus the ingest and
+  health specifics). Shared declarations live in `app/openapi.py`. There is no machine-readable
+  `code`: branch on `status`.
 - Pagination: `?limit=50&cursor=<opaque>`; response `{ "items": [...], "next_cursor": "…" | null }`.
   The cursor encodes the last `(sort_timestamp, id)` (ADR-0007). `limit` is 1–200, default 50.
   A `limit` out of range or not an integer, or a cursor that cannot be decoded, is `422` with

@@ -12,6 +12,7 @@ from app.deliveries import service as deliveries_service
 from app.deliveries.schemas import DeliveryRead, ReplayCreate
 from app.events import service
 from app.events.schemas import EventDetail, EventFilters, EventSummary
+from app.openapi import conflict, not_found
 from app.pagination import Page, PageQuery
 
 router = APIRouter(prefix="/events", tags=["events"])
@@ -30,7 +31,7 @@ async def list_events(
     return await service.list_page(session, filters, params)
 
 
-@router.get("/{event_id}", response_model=EventDetail)
+@router.get("/{event_id}", response_model=EventDetail, responses=not_found("Event"))
 async def get_event(event_id: UUID, session: Session) -> EventDetail:
     event = await service.get_detail(session, event_id)
     if event is None:
@@ -42,11 +43,8 @@ async def get_event(event_id: UUID, session: Session) -> EventDetail:
     "/{event_id}/replay",
     status_code=201,
     response_model=DeliveryRead,
-    responses={
-        404: {"description": "Event not found."},
-        409: {"description": "The destination is disabled."},
-        422: {"description": "Invalid request, or no such destination in the event's project."},
-    },
+    responses=not_found("Event")
+    | conflict("Destination is disabled and cannot receive new deliveries."),
 )
 async def replay_event(event_id: UUID, data: ReplayCreate, session: Session) -> DeliveryRead:
     """Create a new delivery of the stored event to one destination."""
@@ -70,7 +68,10 @@ async def replay_event(event_id: UUID, data: ReplayCreate, session: Session) -> 
 @router.get(
     "/{event_id}/body",
     response_class=Response,
-    responses={200: {"content": {"*/*": {"schema": {"type": "string", "format": "binary"}}}}},
+    responses={
+        200: {"content": {"*/*": {"schema": {"type": "string", "format": "binary"}}}},
+        **not_found("Event"),
+    },
 )
 async def get_event_body(event_id: UUID, session: Session) -> Response:
     """The stored bytes, under the sender's `Content-Type`."""

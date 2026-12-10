@@ -1,15 +1,15 @@
 from fastapi import APIRouter, HTTPException, Request
 
-from app.errors import ProblemDetail
 from app.health.schemas import HealthResponse
 from app.health.service import check_database
+from app.openapi import INTERNAL_ERROR, service_unavailable
 
 router = APIRouter(tags=["health"])
 
 
 @router.get(
     "/health",
-    responses={503: {"model": ProblemDetail, "description": "The database is unavailable"}},
+    responses=service_unavailable("The database is unavailable.") | INTERNAL_ERROR,
 )
 async def health(request: Request) -> HealthResponse:
     state = request.app.state

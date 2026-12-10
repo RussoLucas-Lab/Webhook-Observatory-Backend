@@ -3,8 +3,8 @@ from fastapi.responses import PlainTextResponse
 from prometheus_client import CONTENT_TYPE_PLAIN_0_0_4
 
 from app.auth import require_admin
-from app.errors import PROBLEM_MEDIA_TYPE
 from app.metrics import service
+from app.openapi import INTERNAL_ERROR, UNAUTHORIZED
 
 router = APIRouter(tags=["metrics"])
 
@@ -18,13 +18,8 @@ router = APIRouter(tags=["metrics"])
     response_class=PlainTextResponse,
     responses={
         200: {"content": {"text/plain": {}}, "description": "Prometheus text exposition format."},
-        # By hand: with `model`, FastAPI would describe the error in the route's `text/plain`.
-        401: {
-            "description": "Missing or invalid admin API key.",
-            "content": {
-                PROBLEM_MEDIA_TYPE: {"schema": {"$ref": "#/components/schemas/ProblemDetail"}}
-            },
-        },
+        **UNAUTHORIZED,
+        **INTERNAL_ERROR,
     },
 )
 async def metrics(request: Request) -> Response:

@@ -85,4 +85,6 @@ async def test_slow_connection_cleanup_does_not_delay_the_response(
 async def test_health_is_documented(client: AsyncClient) -> None:
     document = (await client.get("/openapi.json")).json()
 
-    assert {"200", "503"} <= set(document["paths"]["/health"]["get"]["responses"])
+    responses = document["paths"]["/health"]["get"]["responses"]
+    assert {"200", "503", "500"} <= set(responses)
+    assert list(responses["503"]["content"]) == ["application/problem+json"]

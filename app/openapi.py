@@ -1,0 +1,87 @@
+"""Shared OpenAPI declarations for error responses.
+
+Routes declare the errors they can return with these helpers, so the generated document describes
+the real `application/problem+json` bodies (see `app/errors.py`) and not FastAPI's defaults.
+"""
+
+from typing import Any
+
+from fastapi import FastAPI
+from fastapi.openapi.utils import get_openapi
+
+from app.errors import PROBLEM_MEDIA_TYPE, FieldError, ProblemDetail, ValidationProblemDetail
+
+Responses = dict[int | str, dict[str, Any]]
+
+# Operations that FastAPI would give a default 422 although they can never fail validation.
+NO_VALIDATION_ERROR = {("post", "/ingest/{token}")}
+
+
+def problem(description: str, *, validation: bool = False) -> dict[str, Any]:
+    name = "ValidationProblemDetail" if validation else "ProblemDetail"
+    return {
+        "description": description,
+        "content": {PROBLEM_MEDIA_TYPE: {"schema": {"$ref": f"#/components/schemas/{name}"}}},
+    }
+
+
+UNAUTHORIZED: Responses = {401: problem("Missing or invalid admin API key.")}
+VALIDATION_ERROR: Responses = {422: problem("The request failed validation.", validation=True)}
+INTERNAL_ERROR: Responses = {500: problem("An unexpected error occurred.")}
+ADMIN_RESPONSES: Responses = UNAUTHORIZED | VALIDATION_ERROR | INTERNAL_ERROR
+
+
+def not_found(*resources: str) -> Responses:
+    return {404: problem(" / ".join(f"{resource} not found." for resource in resources))}
+
+
+def conflict(description: str) -> Responses:
+    return {409: problem(description)}
+
+
+def payload_too_large(description: str) -> Responses:
+    return {413: problem(description)}
+
+
+def service_unavailable(description: str) -> Responses:
+    return {503: problem(description)}
+
+
+def _register_schemas(schema: dict[str, Any]) -> None:
+    schemas: dict[str, Any] = schema.setdefault("components", {}).setdefault("schemas", {})
+    for model in (ProblemDetail, ValidationProblemDetail, FieldError):
+        json_schema = model.model_json_schema(
+            mode="serialization", ref_template="#/components/schemas/{model}"
+        )
+        schemas.update(json_schema.pop("$defs", {}))
+        schemas[model.__name__] = json_schema
+
+
+def install_openapi(app: FastAPI) -> None:
+    def build() -> dict[str, Any]:
+        if app.openapi_schema is not None:
+            return app.openapi_schema
+        schema = get_openapi(
+            title=app.title,
+            version=app.version,
+            openapi_version=app.openapi_version,
+            summary=app.summary,
+            description=app.description,
+            routes=app.routes,
+            webhooks=app.webhooks.routes,
+            tags=app.openapi_tags,
+            servers=app.servers,
+            terms_of_service=app.terms_of_service,
+            contact=app.contact,
+            license_info=app.license_info,
+        )
+        _register_schemas(schema)
+        for method, path in NO_VALIDATION_ERROR:
+            schema["paths"][path][method]["responses"].pop("422", None)
+        # FastAPI registered these for the default 422 it added to the opted-out operations.
+        for name in ("HTTPValidationError", "ValidationError"):
+            schema["components"]["schemas"].pop(name, None)
+        app.openapi_schema = schema
+        return schema
+
+    app.openapi = build  # type: ignore[method-assign]

@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db import get_session
 from app.deliveries import service
 from app.deliveries.schemas import AttemptList, DeliveryFilters, DeliveryRead
+from app.openapi import conflict, not_found
 from app.pagination import Page, PageQuery
 
 router = APIRouter(prefix="/deliveries", tags=["deliveries"])
@@ -27,7 +28,7 @@ async def list_deliveries(
     return await service.list_page(session, filters, params)
 
 
-@router.get("/{delivery_id}", response_model=DeliveryRead)
+@router.get("/{delivery_id}", response_model=DeliveryRead, responses=not_found("Delivery"))
 async def get_delivery(delivery_id: UUID, session: Session) -> DeliveryRead:
     delivery = await service.get(session, delivery_id)
     if delivery is None:
@@ -35,7 +36,7 @@ async def get_delivery(delivery_id: UUID, session: Session) -> DeliveryRead:
     return delivery
 
 
-@router.get("/{delivery_id}/attempts", response_model=AttemptList)
+@router.get("/{delivery_id}/attempts", response_model=AttemptList, responses=not_found("Delivery"))
 async def list_delivery_attempts(delivery_id: UUID, session: Session) -> AttemptList:
     attempts = await service.list_attempts(session, delivery_id)
     if attempts is None:
@@ -46,10 +47,7 @@ async def list_delivery_attempts(delivery_id: UUID, session: Session) -> Attempt
 @router.post(
     "/{delivery_id}/cancel",
     response_model=DeliveryRead,
-    responses={
-        404: {"description": "Delivery not found."},
-        409: {"description": "The delivery is processing or already finished."},
-    },
+    responses=not_found("Delivery") | conflict("The delivery is processing or already finished."),
 )
 async def cancel_delivery(delivery_id: UUID, session: Session) -> DeliveryRead:
     """Cancel a delivery that is `pending` or `retry_scheduled`."""
