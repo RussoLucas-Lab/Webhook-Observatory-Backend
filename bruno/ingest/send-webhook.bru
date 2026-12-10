@@ -1,0 +1,41 @@
+meta {
+  name: Send webhook
+  type: http
+  seq: 1
+}
+
+post {
+  url: {{baseUrl}}/ingest/{{ingestToken}}
+  body: json
+  auth: none
+}
+
+headers {
+  X-Event-Id: evt_demo_001
+}
+
+body:json {
+  {
+    "id": "evt_demo_001",
+    "type": "payment.updated",
+    "created_at": "2026-01-15T12:30:00Z",
+    "data": {
+      "payment_id": "pay_12345",
+      "status": "approved",
+      "amount": 1499.9,
+      "currency": "ARS"
+    }
+  }
+}
+
+script:post-response {
+  if (res.status === 202) {
+    bru.setVar("eventId", res.body.event_id);
+  }
+}
+
+docs {
+  What a webhook sender calls: no admin key, the token is the URL. `202` with `event_id` once the
+  event is stored. Sent again with the same `X-Event-Id` to an endpoint with `event_id_header`,
+  it returns `200` with `duplicate` and the first event's id.
+}

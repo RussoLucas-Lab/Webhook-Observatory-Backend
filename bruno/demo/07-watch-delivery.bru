@@ -1,0 +1,17 @@
+meta {
+  name: 07 Watch delivery
+  type: http
+  seq: 7
+}
+
+get {
+  url: {{baseUrl}}/api/v1/deliveries/{{deliveryId}}
+  body: none
+  auth: inherit
+}
+
+docs {
+  Steps 5-6. Send it again every few seconds: `status` goes `retry_scheduled` with a growing
+  `next_attempt_at`, then `dead_letter` with `dead_letter_reason: max_attempts_exhausted`.
+  With the retry settings of `.env.example` that takes about 90 seconds.
+}

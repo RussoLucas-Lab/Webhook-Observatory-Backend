@@ -1,0 +1,15 @@
+meta {
+  name: Unlink destination from endpoint
+  type: http
+  seq: 7
+}
+
+delete {
+  url: {{baseUrl}}/api/v1/endpoints/{{endpointId}}/destinations/{{destinationId}}
+  body: none
+  auth: inherit
+}
+
+docs {
+  `204`. Idempotent: also `204` when the pair is not linked.
+}

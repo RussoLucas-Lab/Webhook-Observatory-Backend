@@ -1,0 +1,21 @@
+meta {
+  name: 09 Fix destination URL
+  type: http
+  seq: 9
+}
+
+patch {
+  url: {{baseUrl}}/api/v1/destinations/{{destinationId}}
+  body: json
+  auth: inherit
+}
+
+body:json {
+  {
+    "url": "{{httpbinUrl}}/status/200"
+  }
+}
+
+docs {
+  Step 7.
+}

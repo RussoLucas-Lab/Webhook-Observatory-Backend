@@ -1,0 +1,27 @@
+meta {
+  name: 01 Create project
+  type: http
+  seq: 1
+}
+
+post {
+  url: {{baseUrl}}/api/v1/projects
+  body: json
+  auth: inherit
+}
+
+body:json {
+  {
+    "name": "Demo Payments"
+  }
+}
+
+script:post-response {
+  if (res.status === 201) {
+    bru.setVar("projectId", res.body.id);
+  }
+}
+
+docs {
+  Step 1 of `docs/product.md#demo-scenario`.
+}

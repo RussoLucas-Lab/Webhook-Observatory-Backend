@@ -2,7 +2,7 @@
 
 - **Status:** accepted
 - **Date:** 2026-12-09
-- **Related change:** `openspec/changes/add-metrics`
+- **Related change:** `openspec/changes/archive/2026-12-09-add-metrics`
 
 ## Context
 
@@ -25,9 +25,11 @@ must not weaken the rule that secrets and payloads never leave the process.
 ## Decision
 
 - `prometheus-client`, with the metric objects at module level on the default registry
-  (`app/metrics/definitions.py`). Six metrics: `webhook_events_received_total{result}`,
+  (`app/metrics/definitions.py`). Six metrics at first: `webhook_events_received_total{result}`,
   `webhook_ingest_duration_seconds`, `webhook_delivery_attempts_total{outcome}`,
   `webhook_delivery_duration_seconds`, `webhook_deliveries_due`, `webhook_deliveries_dead_letter`.
+  `add-retention` later added a seventh, the worker's `webhook_events_deleted_total` (events
+  removed by each committed sweep batch).
 - **One scrape target per process.** The API serves `GET /metrics` behind the admin key (the same
   `401` as the admin API). The worker serves its own registry on `WORKER_METRICS_PORT` (default
   `9100`, `0` disables it), with no authentication, published on `127.0.0.1` only by Compose. A busy

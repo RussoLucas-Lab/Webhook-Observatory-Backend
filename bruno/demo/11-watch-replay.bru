@@ -1,0 +1,15 @@
+meta {
+  name: 11 Watch replay
+  type: http
+  seq: 11
+}
+
+get {
+  url: {{baseUrl}}/api/v1/deliveries/{{deliveryId}}
+  body: none
+  auth: inherit
+}
+
+docs {
+  Step 8. Send again until `status` is `succeeded` (a few seconds).
+}

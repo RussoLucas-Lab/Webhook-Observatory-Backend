@@ -1,0 +1,10 @@
+meta {
+  name: demo
+  seq: 1
+}
+
+docs {
+  The V1 demo scenario from `docs/product.md`: fail, retry, dead letter, fix the URL, replay, succeed.
+  Run the requests in order. Needs `ALLOW_PRIVATE_DESTINATIONS=true` (local only). Each run creates
+  a new `Demo Payments` project. The same scenario runs unattended with `scripts/v1_demo.py`.
+}

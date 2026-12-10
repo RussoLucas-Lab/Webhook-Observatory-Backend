@@ -37,6 +37,8 @@ services:
       - ./tests:/app/tests
       - ./migrations:/app/migrations
       - ./alembic.ini:/app/alembic.ini:ro
+      # Read only by tests/unit/test_request_collection.py; not used at runtime.
+      - ./bruno:/app/bruno:ro
     depends_on:
       db:
         condition: service_healthy

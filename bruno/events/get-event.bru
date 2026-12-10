@@ -1,0 +1,21 @@
+meta {
+  name: Get event
+  type: http
+  seq: 2
+}
+
+get {
+  url: {{baseUrl}}/api/v1/events/{{eventId}}
+  body: none
+  auth: inherit
+}
+
+script:post-response {
+  if (res.status === 200 && res.body.deliveries.length > 0) {
+    bru.setVar("deliveryId", res.body.deliveries[0].id);
+  }
+}
+
+docs {
+  Headers are stored filtered: `Authorization`, `Cookie` and similar show `[REDACTED]`.
+}

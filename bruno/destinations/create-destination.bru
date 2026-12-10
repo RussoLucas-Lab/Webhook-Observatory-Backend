@@ -1,0 +1,32 @@
+meta {
+  name: Create destination
+  type: http
+  seq: 1
+}
+
+post {
+  url: {{baseUrl}}/api/v1/projects/{{projectId}}/destinations
+  body: json
+  auth: inherit
+}
+
+body:json {
+  {
+    "name": "httpbin",
+    "url": "{{httpbinUrl}}/status/200",
+    "timeout_ms": 5000,
+    "max_attempts": 5
+  }
+}
+
+script:post-response {
+  if (res.status === 201) {
+    bru.setVar("destinationId", res.body.id);
+  }
+}
+
+docs {
+  `httpbin` is a private address, so this needs `ALLOW_PRIVATE_DESTINATIONS=true` (local only).
+  `auth_header` (optional) is stored encrypted and never returned; if you add it, put its `value`
+  in a `{{variable}}`, never a literal.
+}

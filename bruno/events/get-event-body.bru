@@ -1,0 +1,15 @@
+meta {
+  name: Get event raw body
+  type: http
+  seq: 3
+}
+
+get {
+  url: {{baseUrl}}/api/v1/events/{{eventId}}/body
+  body: none
+  auth: inherit
+}
+
+docs {
+  The body exactly as received, byte for byte, with the original content type.
+}

@@ -1,0 +1,22 @@
+auth {
+  mode: bearer
+}
+
+auth:bearer {
+  token: {{adminApiKey}}
+}
+
+docs {
+  # Webhook Observatory
+
+  Requests for every API operation, grouped like the OpenAPI tags, plus `demo/`, which plays the
+  V1 demo scenario from `docs/product.md` step by step.
+
+  1. Start the stack: `docker compose up -d --build` and `docker compose run --rm api alembic upgrade head`.
+  2. Select the `local` environment and set the secret `adminApiKey` to the `ADMIN_API_KEY` of your `.env`.
+     Bruno keeps secret values on this machine, never in these files.
+  3. Run `demo/` request by request, or the feature folders in any order after `projects/` creates a project.
+
+  Requests share ids through runtime variables (`projectId`, `endpointId`, `ingestToken`,
+  `destinationId`, `eventId`, `deliveryId`) set by post-response scripts.
+}

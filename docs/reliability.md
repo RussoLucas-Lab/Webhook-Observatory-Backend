@@ -220,8 +220,8 @@ Replay reads the event `FOR KEY SHARE`:
   endpoint's status or the state of earlier deliveries;
 - does not modify the event or earlier deliveries;
 - is **not idempotent**: two requests are two deliveries with two `Idempotency-Key`s. A consumer
-  that must process an event once deduplicates on `X-Webhook-Observatory-Event-Id` (and will then
-  ignore replays too).
+  that must process an event once deduplicates on `X-Webhook-Observatory-Event-Id` (and so
+  ignores replays too).
 
 The API only inserts the row. The worker treats it like any delivery, so it uses the destination's
 URL, auth header and timeout as they are when it sends ("fix the URL, then replay"). The URL is not

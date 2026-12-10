@@ -1,0 +1,9 @@
+{
+  "version": "1",
+  "name": "Webhook Observatory",
+  "type": "collection",
+  "ignore": [
+    "node_modules",
+    ".git"
+  ]
+}

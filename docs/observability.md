@@ -1,6 +1,6 @@
 # Observability
 
-Start small: good logs first, metrics next, traces as a future learning change.
+Structured logs and metrics are implemented; traces are a possible future learning change.
 
 ## Structured logs
 

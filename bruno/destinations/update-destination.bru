@@ -1,0 +1,17 @@
+meta {
+  name: Update destination
+  type: http
+  seq: 4
+}
+
+patch {
+  url: {{baseUrl}}/api/v1/destinations/{{destinationId}}
+  body: json
+  auth: inherit
+}
+
+body:json {
+  {
+    "url": "{{httpbinUrl}}/status/200"
+  }
+}

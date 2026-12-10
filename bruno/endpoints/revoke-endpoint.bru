@@ -1,0 +1,15 @@
+meta {
+  name: Revoke endpoint
+  type: http
+  seq: 5
+}
+
+post {
+  url: {{baseUrl}}/api/v1/endpoints/{{endpointId}}/revoke
+  body: none
+  auth: inherit
+}
+
+docs {
+  Final: a revoked endpoint answers `404` on ingest forever. Create a new endpoint afterwards.
+}

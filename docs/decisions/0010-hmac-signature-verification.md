@@ -2,7 +2,7 @@
 
 - **Status:** accepted
 - **Date:** 2026-12-08
-- **Related change:** `openspec/changes/verify-signatures`
+- **Related change:** `openspec/changes/archive/2026-12-08-verify-signatures`
 
 ## Context
 

@@ -1,0 +1,15 @@
+meta {
+  name: Cancel delivery
+  type: http
+  seq: 4
+}
+
+post {
+  url: {{baseUrl}}/api/v1/deliveries/{{deliveryId}}/cancel
+  body: none
+  auth: inherit
+}
+
+docs {
+  A `pending` or `retry_scheduled` delivery becomes `cancelled`; one that is processing or finished answers `409`.
+}

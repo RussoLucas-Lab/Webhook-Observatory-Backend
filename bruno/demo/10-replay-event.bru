@@ -1,0 +1,27 @@
+meta {
+  name: 10 Replay event
+  type: http
+  seq: 10
+}
+
+post {
+  url: {{baseUrl}}/api/v1/events/{{eventId}}/replay
+  body: json
+  auth: inherit
+}
+
+body:json {
+  {
+    "destination_id": "{{destinationId}}"
+  }
+}
+
+script:post-response {
+  if (res.status === 201) {
+    bru.setVar("deliveryId", res.body.id);
+  }
+}
+
+docs {
+  Step 8. A new delivery with `is_replay: true`; `deliveryId` now points at it.
+}

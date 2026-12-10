@@ -1,0 +1,11 @@
+meta {
+  name: Get destination
+  type: http
+  seq: 3
+}
+
+get {
+  url: {{baseUrl}}/api/v1/destinations/{{destinationId}}
+  body: none
+  auth: inherit
+}
