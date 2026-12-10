@@ -90,6 +90,11 @@ Status legend: ⬜ not started · 🟨 in progress · ✅ archived
   (counts, success rate, retries, latency) aggregated in PostgreSQL.
 - **Accept:** see the scenarios of the `delivery-stats` spec.
 
+### ✅ `event-delivery-summary`
+- From `docs/FRONTEND_READINESS.md`: `delivery_summary` (counts per status and `overall_status`) on
+  event list items and detail, plus the `delivery_status` list filter.
+- **Accept:** see the scenarios of the `events` spec; a list request runs one query.
+
 ## Possible future changes (learning)
 
 - `add-error-codes` — machine-readable `code` member on problem bodies.
