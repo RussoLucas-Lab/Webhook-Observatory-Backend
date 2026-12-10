@@ -539,7 +539,9 @@ async def test_replay_is_not_deduplicated(
     assert (one.status_code, two.status_code) == (201, 201), one.text
     assert one.json()["id"] != two.json()["id"]
     after = await event_of(admin_client, event["id"])
-    assert after | {"deliveries": []} == event | {"deliveries": []}
+    # The two members a replay is meant to change: both describe the deliveries.
+    ignored = {"deliveries": [], "delivery_summary": {}}
+    assert after | ignored == event | ignored
     assert await count_events(app) == 1
 
     assert_duplicate(await send(client, endpoint), of=first)

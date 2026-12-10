@@ -13,6 +13,17 @@ from pydantic import BaseModel, ConfigDict
 from app.deliveries.models import AttemptOutcome, DeliveryStatus
 
 
+class DeliveryStatusCounts(BaseModel):
+    """One required member per `DeliveryStatus` value."""
+
+    pending: int
+    processing: int
+    retry_scheduled: int
+    succeeded: int
+    dead_letter: int
+    cancelled: int
+
+
 class ReplayCreate(BaseModel):
     """Extra members are rejected: an edited `body` must not be silently ignored."""
 

@@ -22,6 +22,7 @@ SUMMARY_KEYS = {
     "body_size",
     "source_ip",
     "received_at",
+    "delivery_summary",
 }
 
 
