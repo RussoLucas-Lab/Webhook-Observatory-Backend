@@ -15,7 +15,7 @@ from pydantic import (
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 _DATABASE_SCHEME = "postgresql+asyncpg://"
-_ADMIN_API_KEY_MIN_LENGTH = 32
+_API_KEY_MIN_LENGTH = 32
 
 
 class ConfigError(RuntimeError):
@@ -36,6 +36,9 @@ class Settings(BaseSettings):
     database_url: SecretStr
     test_database_url: SecretStr | None = None
     admin_api_key: SecretStr
+    # Optional second key that can only read (ADR-0015). Unset or empty: there is none.
+    # Declared after `admin_api_key`, which its validator compares it with.
+    readonly_api_key: SecretStr | None = None
     # NoDecode: take the raw string instead of parsing it as JSON.
     cors_origins: Annotated[list[str], NoDecode] = []
     # Externally reachable base URL, used to build ingest URLs.
@@ -83,8 +86,28 @@ class Settings(BaseSettings):
     @field_validator("admin_api_key")
     @classmethod
     def _require_long_key(cls, value: SecretStr) -> SecretStr:
-        if len(value.get_secret_value()) < _ADMIN_API_KEY_MIN_LENGTH:
-            raise ValueError(f"must be at least {_ADMIN_API_KEY_MIN_LENGTH} characters long")
+        if len(value.get_secret_value()) < _API_KEY_MIN_LENGTH:
+            raise ValueError(f"must be at least {_API_KEY_MIN_LENGTH} characters long")
+        return value
+
+    @field_validator("readonly_api_key", mode="before")
+    @classmethod
+    def _empty_means_unset(cls, value: object) -> object:
+        return None if value == "" else value
+
+    @field_validator("readonly_api_key")
+    @classmethod
+    def _require_long_distinct_key(
+        cls, value: SecretStr | None, info: ValidationInfo
+    ) -> SecretStr | None:
+        if value is None:
+            return None
+        if len(value.get_secret_value()) < _API_KEY_MIN_LENGTH:
+            raise ValueError(f"must be at least {_API_KEY_MIN_LENGTH} characters long")
+        admin = info.data.get("admin_api_key")
+        # Equal keys would mean that publishing this one publishes the admin key.
+        if admin is not None and value.get_secret_value() == admin.get_secret_value():
+            raise ValueError("must differ from ADMIN_API_KEY")
         return value
 
     @field_validator("secrets_encryption_key")

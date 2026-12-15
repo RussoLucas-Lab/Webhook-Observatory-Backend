@@ -1,8 +1,9 @@
-"""The admin API. Everything included here requires the admin key."""
+"""The admin API. Everything included here requires a key; only the admin key can write."""
 
 from fastapi import APIRouter, Depends
 
-from app.auth import require_admin
+from app.access import router as access_router
+from app.auth import require_api_key
 from app.deliveries.router import router as deliveries_router
 from app.destinations.router import (
     destinations_router,
@@ -18,9 +19,10 @@ from app.stats.router import router as stats_router
 # The dependency sits on the parent router: a new route cannot forget it.
 api_router = APIRouter(
     prefix="/api/v1",
-    dependencies=[Depends(require_admin)],
+    dependencies=[Depends(require_api_key)],
     responses=ADMIN_RESPONSES,
 )
+api_router.include_router(access_router)
 api_router.include_router(projects_router)
 api_router.include_router(project_endpoints_router)
 api_router.include_router(endpoints_router)

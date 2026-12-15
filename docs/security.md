@@ -3,12 +3,25 @@
 The service accepts arbitrary data from the internet and makes HTTP requests to user-configured
 URLs. Both directions need care.
 
-## Admin authentication
+## API authentication
 
 - Single operator, single secret: `ADMIN_API_KEY` env var (≥ 32 random chars). See ADR-0003.
 - Header `Authorization: Bearer <key>`, compared with `hmac.compare_digest`.
 - Applied as a router-level dependency on `/api/v1`, so a new route can't forget it.
 - Rotation = change the env var and restart.
+
+### Read-only key (optional)
+
+`READONLY_API_KEY` (≥ 32 chars, different from the admin key) can `GET` under `/api/v1` and nothing
+else; `/metrics` stays admin-only. Off by default. See ADR-0015.
+
+> **Enable it only on an instance whose data is public.** It reads everything the admin API returns:
+> event bodies, headers and source IPs, and destination URLs. It does not see ingest tokens,
+> signature secrets, destination auth values or API keys, because no response contains them.
+
+- Writes are closed by default: the rule is "not `GET` → `403`", so a `GET` must never write.
+- It is handled like any credential (never logged or returned), even if the operator publishes it.
+- Reads are not rate limited yet: do not publish the key before that exists.
 
 ## Ingest tokens
 

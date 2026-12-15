@@ -7,15 +7,26 @@ This file lists the intended surface; the exact behavior is defined in `openspec
 
 | Route group | Credential |
 |---|---|
-| `/api/v1/**` | `Authorization: Bearer <ADMIN_API_KEY>` (compared with `hmac.compare_digest`) |
+| `/api/v1/**` | `Authorization: Bearer <ADMIN_API_KEY>`, or `<READONLY_API_KEY>` for `GET` only (compared with `hmac.compare_digest`) |
 | `/ingest/{token}` | The token in the path. Never accepts the admin key. |
 | `/health` | None |
-| `/metrics` | `Authorization: Bearer <ADMIN_API_KEY>`, the same `401` as `/api/v1` |
+| `/metrics` | `Authorization: Bearer <ADMIN_API_KEY>` only, the same `401` as `/api/v1` |
 
-Missing/invalid admin key → `401` problem+json with `WWW-Authenticate: Bearer`. The response is the
+Missing/invalid key → `401` problem+json with `WWW-Authenticate: Bearer`. The response is the
 same whether the header is missing, uses another scheme or carries a wrong key (only
 [`X-Request-ID`](#request-id) differs, as on any two responses). The `Bearer` scheme name is
 case-insensitive.
+
+### Read-only key
+
+Optional (`READONLY_API_KEY`, ADR-0015). It can send any `GET` under `/api/v1`. Every other method,
+and `GET /metrics`, answer `403` problem+json (`This API key is read-only.`) before the handler runs,
+whether or not the resource exists. `413` and the `422` for malformed JSON can still come first,
+because the body is parsed before authentication.
+
+`GET /api/v1/access` returns `{"access": "admin"}` or `{"access": "read_only"}`, so a client can
+disable write actions without trying them. It does not end a session on `403`: only `401` means the
+key is not valid.
 
 ## Request id
 
@@ -346,7 +357,7 @@ and windows reaching further back are accepted.
   for an endpoint and a destination of different projects (`loc` `["path", "destination_id"]`).
   `/openapi.json` publishes `ProblemDetail` (all five members required) and
   `ValidationProblemDetail` (adds `errors`) under `application/problem+json`, and every operation
-  declares the error statuses it can return (`401`, `404`, `409`, `422`, `500`, plus the ingest and
+  declares the error statuses it can return (`401`, `403`, `404`, `409`, `422`, `500`, plus the ingest and
   health specifics). Shared declarations live in `app/openapi.py`. There is no machine-readable
   `code`: branch on `status`.
 - Pagination: `?limit=50&cursor=<opaque>`; response `{ "items": [...], "next_cursor": "…" | null }`.

@@ -463,3 +463,40 @@ def test_example_env_file_has_the_retention_settings(monkeypatch: pytest.MonkeyP
     monkeypatch.delenv("SECRETS_ENCRYPTION_KEY")
 
     assert get_settings().retention_days == 7
+
+
+READONLY_KEY = "readonly-key-that-is-long-enough-0123456789"
+
+
+@pytest.mark.parametrize("value", [None, ""])
+def test_readonly_api_key_is_optional(monkeypatch: pytest.MonkeyPatch, value: str | None) -> None:
+    monkeypatch.setenv("DATABASE_URL", VALID_URL)
+    if value is not None:
+        monkeypatch.setenv("READONLY_API_KEY", value)
+
+    assert get_settings().readonly_api_key is None
+
+
+@pytest.mark.parametrize("key", ["short-key-123", VALID_KEY])
+def test_unsafe_readonly_api_key_is_rejected(monkeypatch: pytest.MonkeyPatch, key: str) -> None:
+    """Too short, or equal to the admin key."""
+    monkeypatch.setenv("DATABASE_URL", VALID_URL)
+    monkeypatch.setenv("READONLY_API_KEY", key)
+
+    with pytest.raises(ConfigError, match="READONLY_API_KEY") as error:
+        get_settings()
+
+    assert key not in str(error.value)
+    assert VALID_KEY not in str(error.value)
+
+
+def test_valid_readonly_api_key_is_accepted_and_hidden(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DATABASE_URL", VALID_URL)
+    monkeypatch.setenv("READONLY_API_KEY", READONLY_KEY)
+
+    settings = get_settings()
+
+    assert settings.readonly_api_key is not None
+    assert settings.readonly_api_key.get_secret_value() == READONLY_KEY
+    assert READONLY_KEY not in repr(settings)
+    assert READONLY_KEY not in str(settings)

@@ -2,6 +2,7 @@
 
 - **Status:** accepted
 - **Date:** 2026-12-03
+- **Complemented by:** [ADR-0015](0015-read-only-api-key.md) (optional read-only key)
 
 ## Context
 

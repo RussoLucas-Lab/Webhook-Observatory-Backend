@@ -25,7 +25,7 @@ def problem(description: str, *, validation: bool = False) -> dict[str, Any]:
     }
 
 
-UNAUTHORIZED: Responses = {401: problem("Missing or invalid admin API key.")}
+UNAUTHORIZED: Responses = {401: problem("Missing or invalid API key.")}
 VALIDATION_ERROR: Responses = {422: problem("The request failed validation.", validation=True)}
 INTERNAL_ERROR: Responses = {500: problem("An unexpected error occurred.")}
 ADMIN_RESPONSES: Responses = UNAUTHORIZED | VALIDATION_ERROR | INTERNAL_ERROR
@@ -58,6 +58,18 @@ def _declare_body_limit(schema: dict[str, Any]) -> None:
                 operation["responses"].setdefault("413", problem("Body over the size limit."))
 
 
+def _declare_read_only_rejection(schema: dict[str, Any]) -> None:
+    """`403` where the read-only key is refused (see `app/auth.py`): admin-API writes and metrics.
+
+    Derived from the document, so a new route cannot forget it.
+    """
+    for path, path_item in schema["paths"].items():
+        for method, operation in path_item.items():
+            is_write = path.startswith("/api/v1/") and method != "get"
+            if is_write or path == "/metrics":
+                operation["responses"]["403"] = problem("This API key is read-only.")
+
+
 def _register_schemas(schema: dict[str, Any]) -> None:
     schemas: dict[str, Any] = schema.setdefault("components", {}).setdefault("schemas", {})
     for model in (ProblemDetail, ValidationProblemDetail, FieldError):
@@ -88,6 +100,7 @@ def install_openapi(app: FastAPI) -> None:
         )
         _register_schemas(schema)
         _declare_body_limit(schema)
+        _declare_read_only_rejection(schema)
         for method, path in NO_VALIDATION_ERROR:
             schema["paths"][path][method]["responses"].pop("422", None)
         # FastAPI registered these for the default 422 it added to the opted-out operations.
