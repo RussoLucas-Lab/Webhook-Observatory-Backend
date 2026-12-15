@@ -21,6 +21,7 @@ consequences. For what the system does today, see `openspec/specs/`; for the big
 | [0013](0013-metrics.md) | Metrics | `prometheus-client`, one scrape target per process, closed label sets, nothing sensitive |
 | [0014](0014-retention.md) | Retention sweep in the worker | A worker task deletes events older than `RETENTION_DAYS` in short batches, keeping unfinished work |
 | [0015](0015-read-only-api-key.md) | Optional read-only API key | `READONLY_API_KEY` may only `GET`; for instances whose data is public |
+| [0016](0016-demo-mode.md) | Demo mode | Server-written scenarios, self-hosted receivers, seeded history, demo-only limits and one-container launcher |
 
 ## How to add one
 

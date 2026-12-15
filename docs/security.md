@@ -21,7 +21,25 @@ else; `/metrics` stays admin-only. Off by default. See ADR-0015.
 
 - Writes are closed by default: the rule is "not `GET` → `403`", so a `GET` must never write.
 - It is handled like any credential (never logged or returned), even if the operator publishes it.
-- Reads are not rate limited yet: do not publish the key before that exists.
+- Requests are rate limited only in [demo mode](#public-demo-mode): do not publish the key without it.
+
+## Public demo mode
+
+`DEMO_MODE=true` (off by default, requires `READONLY_API_KEY`). See ADR-0016 and
+[deployment.md](deployment.md).
+
+- Visitors send a scenario name and nothing else (`extra="forbid"`). The body, headers and query of
+  the event are written by the server, and `source_ip` is `NULL`.
+- The demo endpoints' ingest tokens are generated, hashed and discarded.
+- `/demo/webhooks` and `/demo/receivers/*` need no credential. Receivers read no body and use no
+  database.
+- Limits per client address and minute: 10 demo webhooks, 240 other requests; `/health`, receivers
+  and CORS preflights are exempt. At most 10,000 addresses are tracked, IPv6 grouped by `/64`.
+  Plus 60 demo webhooks per hour from everybody together.
+- The client address is the TCP peer, or the header named by `CLIENT_IP_HEADER` when it is present
+  exactly once and holds an address. Name only a header that the proxy in front overwrites. The
+  address is a counter key: never stored or logged by the application. (Uvicorn's access log shows
+  the TCP peer, as always.)
 
 ## Ingest tokens
 
@@ -98,7 +116,7 @@ See ADR-0010.
 - No DB transaction is open while the body is read, so slow senders cannot exhaust the pool.
 - The raw body download is attacker-controlled content: `nosniff`, `Content-Disposition: attachment`
   and `Content-Security-Policy: sandbox`.
-- `source_ip` is the TCP peer. Uvicorn runs with `--no-proxy-headers`, so `X-Forwarded-For` is not
+- `source_ip` is the TCP peer (`NULL` for demo webhooks). Uvicorn runs with `--no-proxy-headers`, so `X-Forwarded-For` is not
   trusted.
 
 ## Outbound requests: SSRF prevention
