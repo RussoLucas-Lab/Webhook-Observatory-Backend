@@ -30,6 +30,14 @@ that request carry the same value as `request_id`.
   the `500` of an unhandled error has no CORS headers at all, so a browser cannot read that response
   or its id (the header is there for other clients). Fixing this is a possible future change.
 
+## Request body limit
+
+Outside `/ingest/{token}`, a route that reads a request body answers `413` problem+json when the body
+is over `MAX_REQUEST_BODY_BYTES` (default 64 KiB), with or without a valid admin key. Exactly the
+limit is accepted, and routes without a body never answer `413`. The server may close the connection
+while the client is still uploading, so some clients report a reset connection instead of reading
+the `413`.
+
 ## Public ingest
 
 | Method | Path | Result |

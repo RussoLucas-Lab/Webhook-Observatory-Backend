@@ -310,3 +310,16 @@ list `DEFAULT_RETENTION_DAYS`.
 - **THEN** it has `RETENTION_DAYS`, `RETENTION_INTERVAL_SECONDS` and `RETENTION_BATCH_SIZE` lines and no `DEFAULT_RETENTION_DAYS` line
 - **AND** a `.env` copied verbatim from it loads with `RETENTION_DAYS` `7`
 
+### Requirement: The request body limit is configurable
+`MAX_REQUEST_BODY_BYTES` (the largest request body accepted outside ingest, in bytes) MUST be a
+positive integer. It SHALL default to `65536` and is independent of `MAX_INGEST_BODY_BYTES`.
+
+#### Scenario: Default
+- **WHEN** `MAX_REQUEST_BODY_BYTES` is not set
+- **THEN** its value is `65536`
+
+#### Scenario: Invalid value
+- **GIVEN** `MAX_REQUEST_BODY_BYTES` is `0`, `-1` or `64KB`
+- **WHEN** the configuration is loaded
+- **THEN** loading fails with an error that names `MAX_REQUEST_BODY_BYTES`
+

@@ -63,7 +63,14 @@ See ADR-0010.
 
 ## Inbound payload handling
 
-- Global size limit `MAX_INGEST_BODY_BYTES` (default `1048576`; per-endpoint is a possible future change).
+- Every other request body (the admin API) is limited to `MAX_REQUEST_BODY_BYTES` (default `65536`),
+  with or without a valid key: FastAPI reads and parses a body *before* it checks the key. A larger
+  one is `413`, from `Content-Length` before reading, or by counting bytes as they arrive. The limit
+  is a middleware (`app/body_limit.py`), so new routes are covered by default. A very large value
+  brings the memory exhaustion back.
+- The key is still checked after the body is read, so a keyless request with malformed JSON gets
+  `422`, not `401` (possible future change `authenticate-before-body`).
+- Ingest size limit `MAX_INGEST_BODY_BYTES` (default `1048576`; per-endpoint is a possible future change).
   Reject early on `Content-Length`, and also count bytes while streaming the body (the header can lie).
 - Never assume JSON. Store raw bytes.
 - Header and query filtering — **denylist + redaction**, so the operator still sees that a header existed:

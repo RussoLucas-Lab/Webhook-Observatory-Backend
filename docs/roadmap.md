@@ -95,9 +95,16 @@ Status legend: ⬜ not started · 🟨 in progress · ✅ archived
   event list items and detail, plus the `delivery_status` list filter.
 - **Accept:** see the scenarios of the `events` spec; a list request runs one query.
 
+## Phase 4 — before a public deployment
+
+### ✅ `limit-request-body`
+- Request bodies outside ingest are limited to `MAX_REQUEST_BODY_BYTES` (64 KiB by default).
+- **Accept:** see the scenarios of the `request-limits` spec.
+
 ## Possible future changes (learning)
 
 - `add-error-codes` — machine-readable `code` member on problem bodies.
+- `authenticate-before-body` — check the admin key before the request body is read.
 
 - `dispatch-with-redis-streams` — Redis Streams as a wake-up channel; Postgres stays the source of truth.
 - `add-opentelemetry` — traces from ingest to attempt.
