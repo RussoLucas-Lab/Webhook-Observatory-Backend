@@ -20,6 +20,7 @@ are archived; these docs should not duplicate it in detail.
 | [dev-environment.md](dev-environment.md) | You set up the machine: Docker, uv, OpenSpec, Engram |
 | [roadmap.md](roadmap.md) | You start a new OpenSpec change (names, scope, order) |
 | [decisions/README.md](decisions/README.md) | You want the reasoning behind a key decision: the index of all ADRs |
+| [deployment.md](deployment.md) | Deploying the public demo and checking it |
 
 ## How docs, specs and memory relate
 

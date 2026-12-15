@@ -95,6 +95,14 @@ covers every operation in the OpenAPI document and that no credential is committ
 
 ![Bruno showing the attempt history of the failing delivery: each attempt got HTTP 500 and was classified as retryable](docs/assets/delivery-attempts.png)
 
+## Public demo mode
+
+With `DEMO_MODE=true` (off by default) the instance seeds a "Demo Store" with a week of generated
+history, and visitors can trigger three webhooks without a key: one that succeeds, one that fails
+twice and recovers, and one that ends in dead letter. They choose a scenario; the server writes the
+payload. See [docs/deployment.md](docs/deployment.md) and
+[ADR-0016](docs/decisions/0016-demo-mode.md).
+
 ## API at a glance
 
 The full contract is served at http://localhost:8000/docs (OpenAPI). Every route under `/api/v1`
@@ -174,6 +182,7 @@ docker compose exec db createdb -U postgres webhook_observatory_test
 
 | Where | What |
 |---|---|
+| [docs/deployment.md](docs/deployment.md) | Deploying the public demo (`DEMO_MODE`), and what to check before sharing it |
 | [docs/](docs/README.md) | Why and how: product, domain, architecture, data model, API, reliability, security, observability, testing |
 | [docs/decisions/](docs/decisions/README.md) | Architecture decision records |
 | `openspec/specs/` | What the system does today: requirements and scenarios, the source of truth for behavior |
@@ -184,6 +193,6 @@ docker compose exec db createdb -U postgres webhook_observatory_test
 
 Deliberately left out to keep the system small: exactly-once delivery (impossible in general, so
 the system offers at-least-once delivery with idempotency keys), multi-tenancy and user accounts,
-high availability, rate limiting, and provider-specific signature formats. Redis Streams,
+high availability, rate limiting outside the public demo, and provider-specific signature formats. Redis Streams,
 OpenTelemetry and rate limiting are listed as possible future changes in the
 [roadmap](docs/roadmap.md#possible-future-changes-learning).

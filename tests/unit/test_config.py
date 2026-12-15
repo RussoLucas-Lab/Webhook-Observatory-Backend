@@ -500,3 +500,59 @@ def test_valid_readonly_api_key_is_accepted_and_hidden(monkeypatch: pytest.Monke
     assert settings.readonly_api_key.get_secret_value() == READONLY_KEY
     assert READONLY_KEY not in repr(settings)
     assert READONLY_KEY not in str(settings)
+
+
+READONLY_KEY = "read-only-key-that-is-long-enough-0123456789"
+
+
+def test_demo_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DATABASE_URL", VALID_URL)
+
+    settings = get_settings()
+
+    assert settings.demo_mode is False
+    assert settings.client_ip_header == ""
+    assert settings.port == 8000
+
+
+def test_demo_mode_with_a_read_only_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DATABASE_URL", VALID_URL)
+    monkeypatch.setenv("READONLY_API_KEY", READONLY_KEY)
+    monkeypatch.setenv("DEMO_MODE", "true")
+    monkeypatch.setenv("CLIENT_IP_HEADER", "CF-Connecting-IP")
+
+    settings = get_settings()
+
+    assert settings.demo_mode is True
+    assert settings.client_ip_header == "CF-Connecting-IP"
+
+
+@pytest.mark.parametrize("readonly", [None, ""])
+def test_demo_mode_needs_a_read_only_key(
+    monkeypatch: pytest.MonkeyPatch, readonly: str | None
+) -> None:
+    monkeypatch.setenv("DATABASE_URL", VALID_URL)
+    monkeypatch.setenv("DEMO_MODE", "true")
+    if readonly is not None:
+        monkeypatch.setenv("READONLY_API_KEY", readonly)
+
+    with pytest.raises(ConfigError, match="DEMO_MODE"):
+        get_settings()
+
+
+@pytest.mark.parametrize("name", ["Client IP", "X-IP:", "x" * 101, "X-IP\n"])
+def test_invalid_client_ip_header(monkeypatch: pytest.MonkeyPatch, name: str) -> None:
+    monkeypatch.setenv("DATABASE_URL", VALID_URL)
+    monkeypatch.setenv("CLIENT_IP_HEADER", name)
+
+    with pytest.raises(ConfigError, match="CLIENT_IP_HEADER"):
+        get_settings()
+
+
+@pytest.mark.parametrize("port", ["0", "70000", "http"])
+def test_invalid_port(monkeypatch: pytest.MonkeyPatch, port: str) -> None:
+    monkeypatch.setenv("DATABASE_URL", VALID_URL)
+    monkeypatch.setenv("PORT", port)
+
+    with pytest.raises(ConfigError, match="PORT"):
+        get_settings()

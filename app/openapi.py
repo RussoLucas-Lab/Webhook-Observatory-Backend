@@ -14,7 +14,7 @@ from app.errors import PROBLEM_MEDIA_TYPE, FieldError, ProblemDetail, Validation
 Responses = dict[int | str, dict[str, Any]]
 
 # Operations that FastAPI would give a default 422 although they can never fail validation.
-NO_VALIDATION_ERROR = {("post", "/ingest/{token}")}
+NO_VALIDATION_ERROR = {("post", "/ingest/{token}"), ("post", "/demo/receivers/{scenario}")}
 
 
 def problem(description: str, *, validation: bool = False) -> dict[str, Any]:
@@ -70,6 +70,18 @@ def _declare_read_only_rejection(schema: dict[str, Any]) -> None:
                 operation["responses"]["403"] = problem("This API key is read-only.")
 
 
+def _declare_rate_limit(schema: dict[str, Any]) -> None:
+    """`429` on every operation the demo limits (see `app/demo/limits.py`).
+
+    Derived from the document, so a new route cannot forget it.
+    """
+    for path, path_item in schema["paths"].items():
+        if path == "/health" or path.startswith("/demo/receivers/"):
+            continue
+        for operation in path_item.values():
+            operation["responses"].setdefault("429", problem("Too many requests."))
+
+
 def _register_schemas(schema: dict[str, Any]) -> None:
     schemas: dict[str, Any] = schema.setdefault("components", {}).setdefault("schemas", {})
     for model in (ProblemDetail, ValidationProblemDetail, FieldError):
@@ -101,8 +113,12 @@ def install_openapi(app: FastAPI) -> None:
         _register_schemas(schema)
         _declare_body_limit(schema)
         _declare_read_only_rejection(schema)
+        if app.state.settings.demo_mode:
+            _declare_rate_limit(schema)
         for method, path in NO_VALIDATION_ERROR:
-            schema["paths"][path][method]["responses"].pop("422", None)
+            # The demo's paths exist only in demo mode.
+            if path in schema["paths"]:
+                schema["paths"][path][method]["responses"].pop("422", None)
         # FastAPI registered these for the default 422 it added to the opted-out operations.
         for name in ("HTTPValidationError", "ValidationError"):
             schema["components"]["schemas"].pop(name, None)

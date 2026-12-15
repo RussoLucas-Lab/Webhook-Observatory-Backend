@@ -91,6 +91,11 @@ LEASE_SECONDS=60
 RETENTION_DAYS=7
 RETENTION_INTERVAL_SECONDS=3600
 RETENTION_BATCH_SIZE=500
+
+# Public demo mode (deployment.md). Requires READONLY_API_KEY
+DEMO_MODE=false
+CLIENT_IP_HEADER=                              # header with the visitor's address behind a proxy
+PORT=8000                                      # only read by `python -m app.demo`
 ```
 
 Never commit `.env`.

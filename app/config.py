@@ -1,5 +1,6 @@
 """Application settings. The only place that reads the environment."""
 
+import re
 from functools import lru_cache
 from typing import Annotated, Literal
 from urllib.parse import urlsplit
@@ -16,6 +17,9 @@ from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 _DATABASE_SCHEME = "postgresql+asyncpg://"
 _API_KEY_MIN_LENGTH = 32
+_HEADER_NAME_MAX_LENGTH = 100
+# RFC 9110 `token`: the characters a header name may hold.
+_HEADER_NAME = re.compile(r"[!#$%&'*+.^_`|~0-9A-Za-z-]+")
 
 
 class ConfigError(RuntimeError):
@@ -75,6 +79,12 @@ class Settings(BaseSettings):
     allowed_destination_ports: Annotated[frozenset[int], NoDecode] = frozenset(
         {80, 443, 8080, 8443}
     )
+    # Public demo (ADR-0016). Declared after `readonly_api_key`, which its validator requires.
+    demo_mode: bool = False
+    # Header holding the visitor's address behind a proxy. Empty: the TCP peer.
+    client_ip_header: str = ""
+    # Port the demo launcher (`python -m app.demo`) listens on. Nothing else reads it.
+    port: int = Field(default=8000, ge=1, le=65535)
 
     @field_validator("database_url")
     @classmethod
@@ -108,6 +118,22 @@ class Settings(BaseSettings):
         # Equal keys would mean that publishing this one publishes the admin key.
         if admin is not None and value.get_secret_value() == admin.get_secret_value():
             raise ValueError("must differ from ADMIN_API_KEY")
+        return value
+
+    @field_validator("demo_mode")
+    @classmethod
+    def _require_readonly_key_for_demo(cls, value: bool, info: ValidationInfo) -> bool:
+        # Without it, the only key left to share with visitors would be the admin one.
+        # Absent from `info.data` means the key itself was rejected, and that is reported.
+        if value and "readonly_api_key" in info.data and info.data["readonly_api_key"] is None:
+            raise ValueError("requires READONLY_API_KEY")
+        return value
+
+    @field_validator("client_ip_header")
+    @classmethod
+    def _require_header_name(cls, value: str) -> str:
+        if value and (len(value) > _HEADER_NAME_MAX_LENGTH or not _HEADER_NAME.fullmatch(value)):
+            raise ValueError("must be empty or an HTTP header name of at most 100 characters")
         return value
 
     @field_validator("secrets_encryption_key")

@@ -11,6 +11,8 @@ from app.api import api_router
 from app.body_limit import BodyLimitMiddleware
 from app.config import Settings, get_settings
 from app.db import create_engine
+from app.demo.limits import RateLimitMiddleware
+from app.demo.router import router as demo_router
 from app.errors import register_exception_handlers
 from app.events.ingest import router as ingest_router
 from app.health.router import router as health_router
@@ -47,17 +49,25 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # Public: outside `/api/v1`, so no admin key.
     app.include_router(ingest_router)
     app.include_router(api_router)
+    if settings.demo_mode:
+        app.include_router(demo_router)
 
     # Added first, so innermost: a `413` still gets the CORS headers and the request id.
     app.add_middleware(BodyLimitMiddleware, max_bytes=settings.max_request_body_bytes)
+    # Without this a browser hides these headers from the frontend's JavaScript.
+    exposed_headers = [REQUEST_ID_HEADER]
+    if settings.demo_mode:
+        # Inside CORS, so that a browser can read the `429`; outside the body limit, so that a
+        # client over its limit is rejected before anything is read.
+        app.add_middleware(RateLimitMiddleware, client_ip_header=settings.client_ip_header)
+        exposed_headers.append("Retry-After")
     if settings.cors_origins:
         app.add_middleware(
             CORSMiddleware,
             allow_origins=settings.cors_origins,
             allow_methods=["*"],
             allow_headers=["*"],
-            # Without this a browser hides the header from the frontend's JavaScript.
-            expose_headers=[REQUEST_ID_HEADER],
+            expose_headers=exposed_headers,
         )
     # Added last, so outermost: preflight answers and CORS rejections get an id too.
     app.add_middleware(RequestIdMiddleware)
