@@ -71,6 +71,7 @@ HEALTH_DB_TIMEOUT_SECONDS=2
 DB_HOST_PORT=5432                              # Compose only
 
 ADMIN_API_KEY=change-me-to-a-long-random-string
+READONLY_API_KEY=                              # optional, GET only; public data only (security.md)
 SECRETS_ENCRYPTION_KEY=<fernet-key>            # required; generate one (see above)
 
 MAX_INGEST_BODY_BYTES=1048576

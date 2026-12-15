@@ -1,0 +1,15 @@
+meta {
+  name: Access
+  type: http
+  seq: 1
+}
+
+get {
+  url: {{baseUrl}}/api/v1/access
+  body: none
+  auth: inherit
+}
+
+docs {
+  What the key allows: `admin` or `read_only`.
+}

@@ -101,6 +101,10 @@ Status legend: ⬜ not started · 🟨 in progress · ✅ archived
 - Request bodies outside ingest are limited to `MAX_REQUEST_BODY_BYTES` (64 KiB by default).
 - **Accept:** see the scenarios of the `request-limits` spec.
 
+### ✅ `add-read-only-access`
+- Optional `READONLY_API_KEY` that can only `GET`; `GET /api/v1/access` tells a client what its key allows.
+- **Accept:** see the scenarios of the `admin-auth` spec.
+
 ## Possible future changes (learning)
 
 - `add-error-codes` — machine-readable `code` member on problem bodies.

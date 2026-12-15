@@ -129,3 +129,16 @@ def test_413_is_declared_exactly_where_there_is_a_body(document: dict[str, Any])
         # Ingest reads the raw stream: a body it limits itself, and does not declare.
         has_body = "requestBody" in operation or path == "/ingest/{token}"
         assert ("413" in operation["responses"]) == has_body, f"{method} {path}"
+
+
+def test_403_is_declared_exactly_on_admin_writes_and_metrics(document: dict[str, Any]) -> None:
+    declared = {(m, p) for m, p, o in operations(document) if "403" in o["responses"]}
+    expected = {
+        (m, p)
+        for m, p, _ in operations(document)
+        if (p.startswith("/api/v1/") and m != "get") or (m, p) == ("get", "/metrics")
+    }
+
+    assert ("get", "/metrics") in expected
+    assert len(expected) > 1
+    assert declared == expected

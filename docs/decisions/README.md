@@ -20,6 +20,7 @@ consequences. For what the system does today, see `openspec/specs/`; for the big
 | [0012](0012-structured-logging.md) | Structured logging and request correlation | stdlib JSON lines with a fixed set of members and `X-Request-ID` correlation |
 | [0013](0013-metrics.md) | Metrics | `prometheus-client`, one scrape target per process, closed label sets, nothing sensitive |
 | [0014](0014-retention.md) | Retention sweep in the worker | A worker task deletes events older than `RETENTION_DAYS` in short batches, keeping unfinished work |
+| [0015](0015-read-only-api-key.md) | Optional read-only API key | `READONLY_API_KEY` may only `GET`; for instances whose data is public |
 
 ## How to add one
 
