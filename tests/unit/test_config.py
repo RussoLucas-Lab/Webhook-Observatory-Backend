@@ -74,6 +74,7 @@ def test_defaults_are_applied(monkeypatch: pytest.MonkeyPatch) -> None:
     assert settings.health_db_timeout_seconds == 2.0
     assert settings.public_base_url == "http://localhost:8000"
     assert settings.max_ingest_body_bytes == 1_048_576
+    assert settings.max_request_body_bytes == 65_536
     assert settings.allow_private_destinations is False
     assert settings.allowed_destination_ports == {80, 443, 8080, 8443}
 
@@ -155,6 +156,17 @@ def test_invalid_max_ingest_body_bytes_is_rejected(
     monkeypatch.setenv("MAX_INGEST_BODY_BYTES", value)
 
     with pytest.raises(ConfigError, match="MAX_INGEST_BODY_BYTES"):
+        get_settings()
+
+
+@pytest.mark.parametrize("value", ["0", "-1", "64KB"])
+def test_invalid_max_request_body_bytes_is_rejected(
+    monkeypatch: pytest.MonkeyPatch, value: str
+) -> None:
+    monkeypatch.setenv("DATABASE_URL", VALID_URL)
+    monkeypatch.setenv("MAX_REQUEST_BODY_BYTES", value)
+
+    with pytest.raises(ConfigError, match="MAX_REQUEST_BODY_BYTES"):
         get_settings()
 
 

@@ -121,3 +121,11 @@ def test_ingest_declares_only_reachable_errors(document: dict[str, Any]) -> None
 def test_every_operation_declares_500(document: dict[str, Any]) -> None:
     for method, path, operation in operations(document):
         assert "500" in operation["responses"], f"{method} {path}"
+
+
+def test_413_is_declared_exactly_where_there_is_a_body(document: dict[str, Any]) -> None:
+    assert any("requestBody" in o for _, _, o in operations(document))
+    for method, path, operation in operations(document):
+        # Ingest reads the raw stream: a body it limits itself, and does not declare.
+        has_body = "requestBody" in operation or path == "/ingest/{token}"
+        assert ("413" in operation["responses"]) == has_body, f"{method} {path}"

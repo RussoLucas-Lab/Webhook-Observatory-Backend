@@ -74,6 +74,7 @@ ADMIN_API_KEY=change-me-to-a-long-random-string
 SECRETS_ENCRYPTION_KEY=<fernet-key>            # required; generate one (see above)
 
 MAX_INGEST_BODY_BYTES=1048576
+MAX_REQUEST_BODY_BYTES=65536                   # request bodies outside ingest
 RETRY_BASE_DELAY_SECONDS=5
 RETRY_MAX_DELAY_SECONDS=900
 ALLOW_PRIVATE_DESTINATIONS=true                 # local only! defaults to false in code

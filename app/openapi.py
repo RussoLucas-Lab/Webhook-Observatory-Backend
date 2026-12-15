@@ -47,6 +47,17 @@ def service_unavailable(description: str) -> Responses:
     return {503: problem(description)}
 
 
+def _declare_body_limit(schema: dict[str, Any]) -> None:
+    """`413` on every operation with a request body (see `app/body_limit.py`).
+
+    Derived from the document, so a new route cannot forget it.
+    """
+    for path_item in schema["paths"].values():
+        for operation in path_item.values():
+            if "requestBody" in operation:
+                operation["responses"].setdefault("413", problem("Body over the size limit."))
+
+
 def _register_schemas(schema: dict[str, Any]) -> None:
     schemas: dict[str, Any] = schema.setdefault("components", {}).setdefault("schemas", {})
     for model in (ProblemDetail, ValidationProblemDetail, FieldError):
@@ -76,6 +87,7 @@ def install_openapi(app: FastAPI) -> None:
             license_info=app.license_info,
         )
         _register_schemas(schema)
+        _declare_body_limit(schema)
         for method, path in NO_VALIDATION_ERROR:
             schema["paths"][path][method]["responses"].pop("422", None)
         # FastAPI registered these for the default 422 it added to the opted-out operations.
