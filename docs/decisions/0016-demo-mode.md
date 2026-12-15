@@ -2,7 +2,7 @@
 
 - **Status:** accepted
 - **Date:** 2026-12-15
-- **Related change:** `openspec/changes/add-demo-mode`
+- **Related change:** `openspec/changes/archive/2026-12-15-add-demo-mode`
 
 ## Context
 

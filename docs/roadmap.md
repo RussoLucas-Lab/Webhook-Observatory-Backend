@@ -105,7 +105,7 @@ Status legend: ⬜ not started · 🟨 in progress · ✅ archived
 - Optional `READONLY_API_KEY` that can only `GET`; `GET /api/v1/access` tells a client what its key allows.
 - **Accept:** see the scenarios of the `admin-auth` spec.
 
-### 🟨 `add-demo-mode`
+### ✅ `add-demo-mode`
 - `DEMO_MODE`: seeded history, `POST /demo/webhooks` with three scenarios, rate limits, and
   `python -m app.demo` to run everything in one container ([deployment.md](deployment.md)).
 - **Accept:** see the scenarios of the `demo-mode` spec.
