@@ -97,7 +97,7 @@ Status legend: ⬜ not started · 🟨 in progress · ✅ archived
 
 ## Phase 4 — before a public deployment
 
-### 🟨 `limit-request-body`
+### ✅ `limit-request-body`
 - Request bodies outside ingest are limited to `MAX_REQUEST_BODY_BYTES` (64 KiB by default).
 - **Accept:** see the scenarios of the `request-limits` spec.
 
